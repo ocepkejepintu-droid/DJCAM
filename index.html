@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>DJCAM</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill='%23ffb000' d='M1 3h9v3H1zM5 7h10v3H5zM2 11h8v3H2z'/></svg>" />
+  </head>
+  <body>
+    <main id="app">
+      <section class="left">
+        <div id="stage" class="stage">
+          <div id="welcome" class="welcome">
+            <h1>DJCAM</h1>
+            <p>Your camera, torn apart by the music.</p>
+            <div class="row">
+              <button id="start" class="primary">Turn on camera and sound</button>
+              <button id="demo">Use the test beat</button>
+            </div>
+            <p id="welcome-note" class="note">Video and sound stay on this computer.</p>
+          </div>
+        </div>
+        <div class="bar">
+          <div id="cameras" class="cameras" role="group" aria-label="Cameras"></div>
+          <div class="bar-side">
+            <button id="drop">Drop <kbd>D</kbd></button>
+            <button id="hit">Hit <kbd>Space</kbd></button>
+            <button id="blackout" aria-pressed="false">Blackout <kbd>B</kbd></button>
+            <button id="fullscreen" class="primary">Fullscreen <kbd>F</kbd></button>
+          </div>
+        </div>
+        <p id="message" class="message" role="status"></p>
+      </section>
+
+      <aside class="right">
+        <section aria-labelledby="h-sound">
+          <header><h2 id="h-sound">Sound</h2><span id="section" class="tag">Off</span></header>
+          <div class="field">
+            <label for="sound-source">Listen to</label>
+            <select id="sound-source"></select>
+            <input id="track" type="file" accept="audio/*" hidden />
+          </div>
+          <p id="verdict" class="verdict">Not listening yet</p>
+          <canvas id="hearing" class="hearing" role="img" aria-label="Kicks, snares, hi-hats and bass heard in the last six seconds"></canvas>
+          <div class="field slider">
+            <label for="sensitivity">Sensitivity</label>
+            <input id="sensitivity" type="range" min="0" max="1" step="0.01" />
+          </div>
+        </section>
+
+        <section aria-labelledby="h-look">
+          <header><h2 id="h-look">Look</h2><button id="auto" class="switch" aria-pressed="false">Change by itself <kbd>A</kbd></button></header>
+          <div id="looks" class="looks" role="group" aria-label="Look"></div>
+          <div id="variants" class="variants" role="group" aria-label="Version of this look"></div>
+          <div class="field slider">
+            <label for="intensity">Intensity <kbd>↑</kbd><kbd>↓</kbd></label>
+            <input id="intensity" type="range" min="0" max="1" step="0.01" />
+          </div>
+        </section>
+
+        <section aria-labelledby="h-more">
+          <header><h2 id="h-more">Picture</h2><span id="speed" class="tag"></span></header>
+          <div class="toggles">
+            <button id="tunnel" class="switch" aria-pressed="false">Mirror tunnel <kbd>M</kbd></button>
+            <button id="autocut" class="switch" aria-pressed="false">Switch cameras by itself <kbd>X</kbd></button>
+            <button id="safe" class="switch" aria-pressed="false">Limit flashing</button>
+          </div>
+          <div class="row two">
+            <div class="field"><label for="quality">Quality</label>
+              <select id="quality">
+                <option value="540">Light, next to DJ software</option>
+                <option value="720">Normal</option>
+                <option value="1080">High</option>
+              </select></div>
+            <div class="field"><label for="accent">Accent colour</label><input id="accent" type="color" /></div>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <dialog id="flash-dialog" aria-labelledby="flash-title">
+      <form method="dialog">
+        <h2 id="flash-title">Allow strong flashing?</h2>
+        <p>Fast, bright flashes can cause seizures in some people. Put a warning at the entrance if you turn the limit off.</p>
+        <div class="row"><button value="keep" class="primary">Keep the limit</button><button value="off">Turn the limit off</button></div>
+      </form>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

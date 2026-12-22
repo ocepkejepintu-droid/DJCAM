@@ -1,0 +1,434 @@
+import '@fontsource-variable/archivo/wdth.css'
+import './style.css'
+import type { AudioFrame, Section } from './audio/analyzer'
+import { SoundInput } from './audio/input'
+import { Hearing } from './hearing'
+import { Cameras, MAX_CAMERAS, type Role } from './video/cameras'
+import { Director } from './video/director'
+import { Reactor } from './video/reactor'
+import { LOOKS, Renderer } from './video/renderer'
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+
+const settings = {
+  look: 0, variants: [0, 0, 0, 0], auto: true, autoCut: false, tunnel: true, safe: true,
+  intensity: 0.65, sensitivity: 0.5, quality: 720, accent: '#ffb000',
+  cameras: [] as ReturnType<Cameras['save']>, micId: '',
+}
+try {
+  Object.assign(settings, JSON.parse(localStorage.getItem('djcam') ?? '{}'))
+} catch { /* damaged settings: start fresh */ }
+const save = () => localStorage.setItem('djcam', JSON.stringify(settings))
+
+const stage = $('stage')
+const reactor = new Reactor()
+const director = new Director()
+const cameras = new Cameras()
+const hearing = new Hearing($<HTMLCanvasElement>('hearing'))
+let latest: AudioFrame | null = null
+let heardAt = 0
+let running = false
+let blackout = false
+
+const sound = new SoundInput((f) => {
+  latest = f
+  heardAt = performance.now()
+  reactor.hear(f, settings)
+  hearing.hear(f, heardAt / 1000)
+})
+sound.setSensitivity(settings.sensitivity)
+sound.onLost = () => {
+  soundError = 'The sound input was unplugged. Plug it back in, then choose it again.'
+  void fillSources()
+}
+
+let renderer: Renderer | null = null
+try {
+  renderer = new Renderer(1280, 720)
+  stage.append(renderer.canvas)
+} catch (e) {
+  console.error(e)
+  $('welcome-note').textContent = (e as Error).message
+}
+
+function say(text: string) {
+  $('message').textContent = text
+}
+
+// --- Cameras ---------------------------------------------------------------
+
+function switchTo(index: number, byHand = true) {
+  const old = cameras.current
+  if (!cameras.select(index)) return
+  renderer?.switchFrom(old)
+  if (byHand) director.touchedCamera()
+}
+
+let shownCamera = cameras.current
+cameras.onChange = () => {
+  if (shownCamera && !cameras.list.includes(shownCamera)) renderer?.forget(shownCamera)
+  shownCamera = cameras.current
+  if (running) { settings.cameras = cameras.save(); save() }
+  if (cameras.lastError) say(cameras.lastError)
+  void drawCameras()
+}
+
+let cameraDraw = 0
+async function drawCameras() {
+  const mine = ++cameraDraw
+  const devices = running ? await cameras.devices() : []
+  if (mine !== cameraDraw) return
+  const cards = cameras.list.map((c, i) => {
+    const card = document.createElement('div')
+    card.className = 'camera' + (i === cameras.active && c.state === 'live' ? ' on' : '')
+    const shot = document.createElement('button')
+    shot.className = 'shot'
+    shot.setAttribute('aria-label', `Show camera ${i + 1}, ${c.role}`)
+    shot.setAttribute('aria-pressed', String(i === cameras.active))
+    c.video.style.transform = c.flip ? 'scaleX(-1)' : ''
+    const number = document.createElement('span')
+    number.textContent = String(i + 1)
+    shot.append(c.video, number)
+    if (c.state !== 'live') {
+      const off = document.createElement('div')
+      off.className = 'off'
+      off.textContent = c.state === 'starting' ? 'Starting' : 'Unplugged'
+      shot.append(off)
+    } else void c.video.play().catch(() => {})
+    shot.onclick = () => switchTo(i)
+
+    const role = document.createElement('select')
+    role.setAttribute('aria-label', `What camera ${i + 1} is pointed at`)
+    role.title = c.name
+    role.append(new Option('Performer', 'performer'), new Option('Audience', 'audience'))
+    role.value = c.role
+    role.onchange = () => { c.role = role.value as Role; cameras.onChange() }
+    const flip = document.createElement('button')
+    flip.className = 'icon'
+    flip.textContent = '⇄'
+    flip.title = 'Mirror left and right'
+    flip.setAttribute('aria-label', `Mirror camera ${i + 1}`)
+    flip.onclick = () => { c.flip = !c.flip; cameras.onChange() }
+    const remove = document.createElement('button')
+    remove.className = 'icon'
+    remove.textContent = '✕'
+    remove.title = 'Remove'
+    remove.setAttribute('aria-label', `Remove camera ${i + 1}`)
+    remove.onclick = () => { renderer?.forget(c); cameras.remove(i) }
+    const under = document.createElement('div')
+    under.className = 'under'
+    under.append(role, flip, remove)
+    card.append(shot, under)
+    return card
+  })
+
+  if (running && cameras.list.length < MAX_CAMERAS) {
+    const card = document.createElement('div')
+    card.className = 'camera add'
+    const pick = document.createElement('select')
+    pick.setAttribute('aria-label', 'Add a camera')
+    const used = new Set(cameras.list.map((c) => c.deviceId))
+    const free = devices.filter((d) => !used.has(d.deviceId))
+    pick.append(new Option(free.length ? 'Add camera' : 'Plug in a camera to add it', ''))
+    free.forEach((d, i) => pick.append(new Option(d.label || `Camera ${i + 1}`, d.deviceId)))
+    pick.disabled = !free.length && cameras.list.length > 0
+    if (!cameras.list.length && !free.length) {
+      const again = document.createElement('button')
+      again.textContent = 'Turn on camera'
+      again.style.cssText = 'width:100%;height:100%'
+      again.onclick = () => void cameras.add()
+      card.append(again)
+    } else card.append(pick)
+    pick.onchange = () => { if (pick.value) void cameras.add({ deviceId: pick.value }) }
+    cards.push(card)
+  }
+  $('cameras').replaceChildren(...cards)
+}
+
+// --- Sound -----------------------------------------------------------------
+
+const source = $<HTMLSelectElement>('sound-source')
+
+async function fillSources() {
+  const all = (await navigator.mediaDevices?.enumerateDevices()) ?? []
+  const inputs = all.filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications')
+  const group = document.createElement('optgroup')
+  group.label = 'Microphone or mixer cable'
+  if (inputs.length) for (const d of inputs) group.append(new Option(d.label || 'Microphone', `device:${d.deviceId}`))
+  else group.append(new Option('Microphone', 'device:'))
+  source.replaceChildren(new Option('Nothing', 'none'), group, new Option('A track from this computer…', 'file'), new Option('Test beat', 'test'))
+  const id = inputs.some((d) => d.deviceId === settings.micId) ? settings.micId : inputs[0]?.deviceId ?? ''
+  source.value = sound.source === 'device' ? `device:${id}` : sound.source
+}
+
+let soundError = ''
+async function listenTo(value: string) {
+  say('')
+  soundError = ''
+  try {
+    if (value === 'none') sound.stop()
+    else if (value === 'test') await sound.useTestBeat()
+    else if (value === 'file') { $<HTMLInputElement>('track').click(); return void fillSources() }
+    else {
+      const id = value.slice('device:'.length)
+      await sound.useDevice(id || null)
+      settings.micId = id
+      save()
+    }
+  } catch (e) {
+    const name = (e as Error).name
+    soundError = (name === 'NotAllowedError' ? 'The browser blocked the microphone. Allow it from the icon in the address bar, then choose it again.'
+      : name === 'NotFoundError' || name === 'OverconstrainedError' ? 'That sound input is not connected. Plug it in or choose another.'
+      : 'That sound input did not start. Close other apps using it, then choose it again.')
+    console.error(e)
+  }
+  if (sound.source === 'none') latest = null
+  await fillSources()
+}
+source.onchange = () => void listenTo(source.value)
+$<HTMLInputElement>('track').onchange = async (e) => {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  soundError = ''
+  try {
+    await sound.useFile(file)
+    say(`Playing ${file.name}`)
+  } catch {
+    say('That file did not play. Try an MP3 or WAV.')
+  }
+  await fillSources()
+}
+navigator.mediaDevices?.addEventListener('devicechange', () => void fillSources())
+
+const SECTION_NAMES: Record<Section, string> = {
+  silent: 'No music', groove: 'Groove', breakdown: 'Breakdown', build: 'Building up', drop: 'Drop',
+}
+
+function drawSound(now: number) {
+  const verdict = $('verdict')
+  let text = 'Not listening yet'
+  let bad = false
+  if (soundError) [text, bad] = [soundError, true]
+  const live = latest && now - heardAt < 500
+  if (sound.source !== 'none') {
+    if (sound.blocked) [text, bad] = ['Click anywhere to start the sound', true]
+    else if (!live || !latest) text = 'Starting'
+    else if (latest.db < -75) [text, bad] = ['No sound coming in. Check the cable or the mic.', true]
+    else if (latest.section === 'silent') text = 'Sound is on, waiting for music'
+    else if (latest.peak > 0.985 && sound.source === 'device') [text, bad] = ['Too loud, it is distorting. Turn the input down.', true]
+    else if (latest.db < -48) [text, bad] = ['Hearing music, but quietly. Turn it up if hits are missed.', true]
+    else text = 'Hearing the music clearly'
+  }
+  if (verdict.textContent !== text) verdict.textContent = text
+  verdict.classList.toggle('bad', bad)
+  const tag = live && latest && sound.source !== 'none' ? SECTION_NAMES[latest.section] : 'Off'
+  if ($('section').textContent !== tag) $('section').textContent = tag
+  hearing.draw(now / 1000)
+}
+
+// --- Look and reaction -----------------------------------------------------
+
+const LOOK_KEYS = ['Q', 'W', 'E', 'R']
+
+function drawControls() {
+  $('looks').replaceChildren(...LOOKS.map((l, i) => {
+    const b = document.createElement('button')
+    b.append(l.name, Object.assign(document.createElement('kbd'), { textContent: LOOK_KEYS[i] }))
+    b.setAttribute('aria-pressed', String(i === settings.look))
+    b.onclick = () => setLook(i)
+    return b
+  }))
+  $('variants').replaceChildren(...LOOKS[settings.look].variants.map((name, i) => {
+    const b = document.createElement('button')
+    b.textContent = name
+    b.setAttribute('aria-pressed', String(i === settings.variants[settings.look]))
+    b.onclick = () => setVariant(i)
+    return b
+  }))
+  const pressed: [string, boolean][] = [
+    ['auto', settings.auto], ['autocut', settings.autoCut], ['tunnel', settings.tunnel],
+    ['safe', settings.safe], ['blackout', blackout],
+  ]
+  for (const [id, on] of pressed) $(id).setAttribute('aria-pressed', String(on))
+  $<HTMLInputElement>('intensity').value = String(settings.intensity)
+  $<HTMLInputElement>('sensitivity').value = String(settings.sensitivity)
+  $<HTMLInputElement>('accent').value = settings.accent
+  $<HTMLSelectElement>('quality').value = String(settings.quality)
+}
+
+function changed() { save(); drawControls() }
+function setLook(i: number, byHand = true) {
+  settings.look = i
+  if (byHand) director.touchedLook()
+  changed()
+}
+function setVariant(i: number, byHand = true) {
+  settings.variants[settings.look] = i % LOOKS[settings.look].variants.length
+  if (byHand) director.touchedLook()
+  changed()
+}
+function toggle(key: 'auto' | 'autoCut' | 'tunnel') { settings[key] = !settings[key]; changed() }
+function setBlackout() { blackout = !blackout; drawControls() }
+function hit() { reactor.hit('kick', 1, settings); reactor.hit('snare', 1, settings) }
+function drop() { reactor.drop(1, settings) }
+function nudge(by: number) {
+  settings.intensity = Math.min(1, Math.max(0, Math.round((settings.intensity + by) * 100) / 100))
+  changed()
+}
+async function toggleFullscreen() {
+  if (document.fullscreenElement) await document.exitFullscreen()
+  else await stage.requestFullscreen().catch(() => say('Fullscreen was blocked. Click the picture, then press F.'))
+}
+
+$('auto').onclick = () => toggle('auto')
+$('autocut').onclick = () => toggle('autoCut')
+$('tunnel').onclick = () => toggle('tunnel')
+$('blackout').onclick = setBlackout
+$('hit').onclick = hit
+$('drop').onclick = drop
+$('fullscreen').onclick = () => void toggleFullscreen()
+stage.ondblclick = () => void toggleFullscreen()
+$('safe').onclick = () => {
+  if (settings.safe) $<HTMLDialogElement>('flash-dialog').showModal()
+  else { settings.safe = true; changed() }
+}
+$<HTMLDialogElement>('flash-dialog').onclose = (e) => {
+  const dialog = e.target as HTMLDialogElement
+  if (dialog.returnValue === 'off') { settings.safe = false; changed() }
+  dialog.returnValue = ''
+}
+$<HTMLInputElement>('intensity').oninput = (e) => { settings.intensity = +(e.target as HTMLInputElement).value; save() }
+$<HTMLInputElement>('sensitivity').oninput = (e) => {
+  settings.sensitivity = +(e.target as HTMLInputElement).value
+  sound.setSensitivity(settings.sensitivity)
+  save()
+}
+$<HTMLInputElement>('accent').oninput = (e) => { settings.accent = (e.target as HTMLInputElement).value; save() }
+$<HTMLSelectElement>('quality').onchange = (e) => {
+  settings.quality = +(e.target as HTMLSelectElement).value
+  shrink = 1
+  save()
+}
+
+addEventListener('keydown', (e) => {
+  const el = e.target as HTMLElement
+  if (e.metaKey || e.ctrlKey || e.altKey || $<HTMLDialogElement>('flash-dialog').open) return
+  if (el.tagName === 'SELECT' || (el as HTMLInputElement).type === 'color') return
+  const key = e.key.toUpperCase()
+  if (key === 'ARROWUP' || key === 'ARROWDOWN') { e.preventDefault(); return nudge(key === 'ARROWUP' ? 0.05 : -0.05) }
+  // Space must always mean "hit", not "press whatever was clicked last".
+  if (key === ' ' && running) e.preventDefault()
+  if (e.repeat || !running) return
+  const look = LOOK_KEYS.indexOf(key)
+  if (look >= 0) return look === settings.look ? setVariant(settings.variants[look] + 1) : setLook(look)
+  if (/^[1-4]$/.test(key)) return switchTo(+key - 1)
+  const actions: Record<string, () => void> = {
+    ' ': hit, D: drop, B: setBlackout, F: () => void toggleFullscreen(),
+    A: () => toggle('auto'), X: () => toggle('autoCut'), M: () => toggle('tunnel'),
+  }
+  actions[key]?.()
+})
+addEventListener('keyup', (e) => { if (e.key === ' ' && running && (e.target as HTMLElement).tagName === 'BUTTON') e.preventDefault() })
+addEventListener('pointerdown', () => { if (sound.blocked) void sound.resume() })
+
+let idleTimer = 0
+stage.onpointermove = () => {
+  stage.classList.remove('idle')
+  clearTimeout(idleTimer)
+  idleTimer = window.setTimeout(() => stage.classList.add('idle'), 1500)
+}
+
+// --- Start -----------------------------------------------------------------
+
+async function start(testBeat: boolean) {
+  if (running || !renderer) return
+  if (!navigator.mediaDevices) {
+    $('welcome-note').textContent = 'The browser only allows cameras on a secure address. Open this page through localhost or https.'
+    return
+  }
+  running = true
+  $('welcome').hidden = true
+  const saved = settings.cameras
+  void keepAwake()
+  await listenTo(testBeat ? 'test' : `device:${settings.micId}`)
+  // A remembered mic that is not here tonight should not stop the show.
+  if (!testBeat && sound.source === 'none' && settings.micId) await listenTo('device:')
+  if (saved.length) for (const c of saved) await cameras.add(c)
+  else await cameras.add()
+  if (cameras.current?.state !== 'live') {
+    const first = cameras.list.findIndex((c) => c.state === 'live')
+    if (first >= 0) switchTo(first)
+    else if (saved.length) await cameras.add()
+  }
+}
+$('start').onclick = () => void start(false)
+$('demo').onclick = () => void start(true)
+
+async function keepAwake() {
+  try { await navigator.wakeLock?.request('screen') } catch { /* not allowed on battery saver */ }
+}
+document.addEventListener('visibilitychange', () => { if (running && !document.hidden) void keepAwake() })
+
+// --- Every frame -----------------------------------------------------------
+
+let last = performance.now()
+let shrink = 1
+let frames = 0
+let since = last
+let slowFor = 0
+
+function fitCanvas() {
+  const full = document.fullscreenElement === stage
+  const aspect = full ? stage.clientWidth / stage.clientHeight : 16 / 9
+  const h = Math.round((settings.quality * shrink) / 2) * 2
+  renderer!.resize(Math.round((h * aspect) / 2) * 2, h)
+}
+
+function measure(now: number) {
+  frames++
+  if (now - since < 1000) return
+  const fps = Math.round((frames * 1000) / (now - since))
+  frames = 0
+  since = now
+  // Too slow for three seconds: draw a smaller picture instead of a late one.
+  const target = settings.quality === 540 ? 24 : 45
+  slowFor = fps < target && !document.hidden ? slowFor + 1 : 0
+  if (slowFor >= 3 && settings.quality * shrink > 360) { shrink *= 0.8; slowFor = 0 }
+  $('speed').textContent = `${renderer!.canvas.height}p, ${fps} fps`
+}
+
+const rgb = (hex: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number]
+
+function frame(now: number) {
+  requestAnimationFrame(frame)
+  if (!running || !renderer) return
+  if (settings.quality === 540 && now - last < 30) return
+  const dt = Math.min(0.1, (now - last) / 1000)
+  last = now
+
+  const { reaction, cues } = reactor.tick(dt, settings)
+  if (settings.auto) {
+    const change = director.look(dt, cues, reactor.section)
+    if (change === 'look') setLook((settings.look + 1 + Math.floor(Math.random() * 3)) % 4, false)
+    if (change === 'variant') setVariant(settings.variants[settings.look] + 1, false)
+  }
+  if (settings.autoCut) {
+    const shots = cameras.list.map((c) => ({ role: c.role, live: c.state === 'live' }))
+    const to = director.camera(dt, cues, reactor.section, shots, cameras.active)
+    if (to !== null) switchTo(to, false)
+  }
+
+  fitCanvas()
+  renderer.draw(cameras.current, reaction, {
+    look: settings.look, variant: settings.variants[settings.look], tunnel: settings.tunnel,
+    safe: settings.safe, blackout, intensity: settings.intensity, accent: rgb(settings.accent),
+  }, dt)
+  drawSound(now)
+  measure(now)
+}
+
+drawControls()
+void fillSources()
+requestAnimationFrame(frame)
