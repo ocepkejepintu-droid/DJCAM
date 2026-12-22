@@ -19,8 +19,8 @@ export interface Reaction {
   kickSeed: number
   snareSeed: number
   hatSeed: number
-  /** True while the picture is frozen for a stutter. */
-  frozen: boolean
+  /** Seconds back in time to show. The video gets chopped like a drum sample. */
+  ago: number
 }
 
 export interface ReactorOptions {
@@ -53,7 +53,7 @@ export class Reactor {
   private blast = 0
   private flash = 0
   private seeds = [1, 2, 3]
-  private frozenFor = 0
+  private chop = { ago: 0, speed: 0, left: 0 }
   private sinceFlash = 9
   private cues: Cues = { kick: false, snare: false, drop: false }
   private targets = { bass: 0, mid: 0, high: 0, tension: 0 }
@@ -75,12 +75,12 @@ export class Reactor {
       this.seeds[0] = this.seed()
       this.cues.kick = true
       if (this.section === 'drop') this.requestFlash(0.55, o)
+      this.maybeChop(0.3)
     } else if (kind === 'snare') {
       this.snare = Math.max(this.snare, s)
       this.seeds[1] = this.seed()
       this.cues.snare = true
-      // Freeze and jump, like a sampler retriggering the picture.
-      if (this.chaos > 0.6 && this.random() < 0.4) this.frozenFor = 0.08 + this.random() * 0.08
+      this.maybeChop(0.6)
     } else {
       this.hat = Math.max(this.hat, s)
       this.seeds[2] = this.seed()
@@ -93,7 +93,7 @@ export class Reactor {
     this.cues.drop = true
     this.hit('kick', 1, o)
     this.hit('snare', 1, o)
-    this.frozenFor = 0
+    this.chop = { ago: 0, speed: 0, left: 0 }
     this.requestFlash(1, o)
   }
 
@@ -116,7 +116,7 @@ export class Reactor {
       bass: this.bass, mid: this.mid, high: this.high,
       tension: this.tension, chaos: this.chaos, blast: this.blast, flash: this.flash,
       kickSeed: this.seeds[0], snareSeed: this.seeds[1], hatSeed: this.seeds[2],
-      frozen: this.frozenFor > 0,
+      ago: this.chop.left > 0 ? Math.min(this.chop.ago, 1.4) : 0,
     }
     const cues = this.cues
     this.cues = { kick: false, snare: false, drop: false }
@@ -127,9 +127,19 @@ export class Reactor {
     this.hat *= fall(0.05)
     this.blast *= fall(0.8)
     this.flash *= fall(0.05)
-    this.frozenFor -= dt
+    this.chop.left -= dt
+    this.chop.ago += dt * this.chop.speed
     this.sinceFlash += dt
     return { reaction, cues }
+  }
+
+  /** Retriggers the picture on a hit: jump back, freeze, or run in reverse. */
+  private maybeChop(chance: number) {
+    if (this.random() > chance * (0.25 + this.chaos)) return
+    const kind = this.random()
+    if (kind < 0.5) this.chop = { ago: 0.15 + this.random() * 0.8, speed: 0, left: 0.2 + this.random() * 0.25 }
+    else if (kind < 0.75) this.chop = { ago: 0.03, speed: 1, left: 0.1 + this.random() * 0.12 }
+    else this.chop = { ago: 0.03, speed: 2, left: 0.25 + this.random() * 0.25 }
   }
 
   private requestFlash(strength: number, o: ReactorOptions) {

@@ -4,14 +4,17 @@ import type { AudioFrame, Section } from './audio/analyzer'
 import { SoundInput } from './audio/input'
 import { Hearing } from './hearing'
 import { Cameras, MAX_CAMERAS, type Role } from './video/cameras'
-import { Director } from './video/director'
+import { Clips, type Clip, type Picture } from './video/clips'
+import { Director, type Feed } from './video/director'
 import { Reactor } from './video/reactor'
-import { LOOKS, Renderer } from './video/renderer'
+import { PersonFinder } from './video/person'
+import { LOOKS, Renderer, type Backdrop, type Color } from './video/renderer'
+import { SCENES } from './video/scenes'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
 const settings = {
-  look: 0, variants: [0, 0, 0, 0], auto: true, autoCut: false, tunnel: true, safe: true,
+  scene: 1, look: 0, variants: [0, 0, 0, 0], auto: true, autoColor: true, autoCut: true, tunnel: true, safe: true,
   intensity: 0.65, sensitivity: 0.5, quality: 720, accent: '#ffb000',
   cameras: [] as ReturnType<Cameras['save']>, micId: '',
 }
@@ -24,6 +27,10 @@ const stage = $('stage')
 const reactor = new Reactor()
 const director = new Director()
 const cameras = new Cameras()
+const finder = new PersonFinder()
+const clips = new Clips()
+/** The clip on the big screen, or null while a camera is. */
+let clipOnAir: Clip | null = null
 const hearing = new Hearing($<HTMLCanvasElement>('hearing'))
 let latest: AudioFrame | null = null
 let heardAt = 0
@@ -58,14 +65,67 @@ function say(text: string) {
 // --- Cameras ---------------------------------------------------------------
 
 function switchTo(index: number, byHand = true) {
-  const old = cameras.current
-  if (!cameras.select(index)) return
-  renderer?.switchFrom(old)
-  if (byHand) director.touchedCamera()
+  if (cameras.list[index]?.state !== 'live') return
+  if (clipOnAir) {
+    clipOnAir = null
+    renderer?.startCut()
+    drawClips()
+    if (!cameras.select(index)) cameras.onChange()
+  } else if (!cameras.select(index)) return
+  if (byHand) director.touched()
+}
+
+function showClip(clip: Clip, byHand = true) {
+  if (clip === clipOnAir) return
+  clipOnAir = clip
+  renderer?.startCut()
+  if (byHand) director.touched()
+  drawClips()
+  void drawCameras()
+}
+
+function drawClips() {
+  $('clips').replaceChildren(...clips.list.map((c) => {
+    const item = document.createElement('div')
+    item.className = 'clip'
+    const show = document.createElement('button')
+    show.textContent = c.name
+    show.title = c.name
+    show.setAttribute('aria-pressed', String(c === clipOnAir))
+    show.onclick = () => showClip(c)
+    item.append(show)
+    if (c.loop === null) {
+      const remove = document.createElement('button')
+      remove.className = 'icon'
+      remove.textContent = '✕'
+      remove.setAttribute('aria-label', `Remove ${c.name}`)
+      remove.onclick = () => {
+        if (clipOnAir === c) { clipOnAir = null; renderer?.startCut() }
+        if (c.picture) renderer?.forget(c.picture)
+        void clips.remove(c)
+      }
+      item.append(remove)
+    }
+    return item
+  }))
+}
+clips.onChange = drawClips
+$('add-clip').onclick = () => $('clip-files').click()
+$<HTMLInputElement>('clip-files').onchange = async (e) => {
+  const input = e.target as HTMLInputElement
+  const files = [...(input.files ?? [])]
+  input.value = ''
+  say('')
+  for (const f of files) {
+    const problem = await clips.add(f)
+    if (problem) say(problem)
+  }
 }
 
 let shownCamera = cameras.current
 cameras.onChange = () => {
+  // An unplugged camera changes the picture without anyone pressing a key.
+  if (shownCamera !== cameras.current && !clipOnAir) renderer?.startCut()
   if (shownCamera && !cameras.list.includes(shownCamera)) renderer?.forget(shownCamera)
   shownCamera = cameras.current
   if (running) { settings.cameras = cameras.save(); save() }
@@ -80,11 +140,11 @@ async function drawCameras() {
   if (mine !== cameraDraw) return
   const cards = cameras.list.map((c, i) => {
     const card = document.createElement('div')
-    card.className = 'camera' + (i === cameras.active && c.state === 'live' ? ' on' : '')
+    card.className = 'camera' + (i === cameras.active && c.state === 'live' && !clipOnAir ? ' on' : '')
     const shot = document.createElement('button')
     shot.className = 'shot'
     shot.setAttribute('aria-label', `Show camera ${i + 1}, ${c.role}`)
-    shot.setAttribute('aria-pressed', String(i === cameras.active))
+    shot.setAttribute('aria-pressed', String(i === cameras.active && !clipOnAir))
     c.video.style.transform = c.flip ? 'scaleX(-1)' : ''
     const number = document.createElement('span')
     number.textContent = String(i + 1)
@@ -247,8 +307,15 @@ function drawControls() {
     b.onclick = () => setVariant(i)
     return b
   }))
+  $('scenes').replaceChildren(...SCENES.map((s, i) => {
+    const b = document.createElement('button')
+    b.textContent = s.name
+    b.setAttribute('aria-pressed', String(i === settings.scene))
+    b.onclick = () => setScene(i)
+    return b
+  }))
   const pressed: [string, boolean][] = [
-    ['auto', settings.auto], ['autocut', settings.autoCut], ['tunnel', settings.tunnel],
+    ['auto', settings.auto], ['autocolor', settings.autoColor], ['autocut', settings.autoCut], ['tunnel', settings.tunnel],
     ['safe', settings.safe], ['blackout', blackout],
   ]
   for (const [id, on] of pressed) $(id).setAttribute('aria-pressed', String(on))
@@ -261,15 +328,45 @@ function drawControls() {
 function changed() { save(); drawControls() }
 function setLook(i: number, byHand = true) {
   settings.look = i
-  if (byHand) director.touchedLook()
+  if (byHand) director.touched()
   changed()
 }
 function setVariant(i: number, byHand = true) {
   settings.variants[settings.look] = i % LOOKS[settings.look].variants.length
-  if (byHand) director.touchedLook()
+  if (byHand) director.touched()
   changed()
 }
-function toggle(key: 'auto' | 'autoCut' | 'tunnel') { settings[key] = !settings[key]; changed() }
+
+/** The arrangement within a scene, rolled again every time one starts. */
+const shot = { pick: 0, move: 0, beat: 0, wreck: 0 }
+/** What stands behind the cut-out in this shot. */
+let behind: 'crowd' | 'nothing' | Clip = 'crowd'
+const roll = (n: number) => Math.floor(Math.random() * n)
+function setScene(i: number, byHand = true) {
+  settings.scene = i
+  Object.assign(shot, { pick: roll(100), move: roll(6), beat: 0, wreck: roll(4) })
+  const dice = Math.random()
+  behind = dice < (crowdCamera() ? 0.45 : 0) ? 'crowd' : dice < 0.75 ? clips.list[roll(clips.list.length)] : 'nothing'
+  renderer?.startCut(true)
+  if (byHand) director.touched(i)
+  changed()
+}
+
+/** Two inks that sit well together: a bright one, and a deep one behind it. */
+const SCENE_OPTIONS = SCENES.map(({ energy, person }, index) => ({ index, energy, person }))
+const PALETTES: [string, string][] = [
+  ['#ffb000', '#1d1470'], ['#ff4b33', '#0b3440'], ['#2fe3c4', '#42105c'], ['#ff6fae', '#0c3a2a'],
+  ['#d3f53d', '#2a1560'], ['#8ab4ff', '#5a1420'], ['#f4efe2', '#a3001f'], ['#ff8a3c', '#0a2f6b'],
+]
+let palette = PALETTES[0]
+function colors(): [string, string] {
+  if (settings.autoColor && settings.auto) return palette
+  const [r, g, b] = rgb(settings.accent)
+  const deep = [b * 0.34 + 0.04, r * 0.16 + 0.04, g * 0.34 + 0.08]
+  return [settings.accent, '#' + deep.map((x) => Math.round(Math.min(1, x) * 255).toString(16).padStart(2, '0')).join('')]
+}
+
+function toggle(key: 'auto' | 'autoColor' | 'autoCut' | 'tunnel') { settings[key] = !settings[key]; changed() }
 function setBlackout() { blackout = !blackout; drawControls() }
 function hit() { reactor.hit('kick', 1, settings); reactor.hit('snare', 1, settings) }
 function drop() { reactor.drop(1, settings) }
@@ -283,6 +380,7 @@ async function toggleFullscreen() {
 }
 
 $('auto').onclick = () => toggle('auto')
+$('autocolor').onclick = () => toggle('autoColor')
 $('autocut').onclick = () => toggle('autoCut')
 $('tunnel').onclick = () => toggle('tunnel')
 $('blackout').onclick = setBlackout
@@ -305,12 +403,23 @@ $<HTMLInputElement>('sensitivity').oninput = (e) => {
   sound.setSensitivity(settings.sensitivity)
   save()
 }
-$<HTMLInputElement>('accent').oninput = (e) => { settings.accent = (e.target as HTMLInputElement).value; save() }
+$<HTMLInputElement>('accent').oninput = (e) => { settings.accent = (e.target as HTMLInputElement).value
+  // Choosing a colour means wanting that colour.
+  settings.autoColor = false
+  $('autocolor').setAttribute('aria-pressed', 'false')
+  save()
+}
 $<HTMLSelectElement>('quality').onchange = (e) => {
   settings.quality = +(e.target as HTMLSelectElement).value
   shrink = 1
   save()
 }
+
+// Give the keys back to the show as soon as a menu or colour has been chosen.
+addEventListener('change', (e) => {
+  const el = e.target as HTMLElement
+  if (el.tagName === 'SELECT' || (el as HTMLInputElement).type === 'color') el.blur()
+})
 
 addEventListener('keydown', (e) => {
   const el = e.target as HTMLElement
@@ -326,6 +435,8 @@ addEventListener('keydown', (e) => {
   if (/^[1-4]$/.test(key)) return switchTo(+key - 1)
   const actions: Record<string, () => void> = {
     ' ': hit, D: drop, B: setBlackout, F: () => void toggleFullscreen(),
+    N: () => setScene((settings.scene + 1 + roll(SCENES.length - 1)) % SCENES.length),
+    C: () => showClip(clips.list[((clipOnAir ? clips.list.indexOf(clipOnAir) : roll(clips.list.length)) + 1) % clips.list.length]),
     A: () => toggle('auto'), X: () => toggle('autoCut'), M: () => toggle('tunnel'),
   }
   actions[key]?.()
@@ -352,6 +463,8 @@ async function start(testBeat: boolean) {
   $('welcome').hidden = true
   const saved = settings.cameras
   void keepAwake()
+  finder.start()
+  void clips.restore().catch(() => {})
   await listenTo(testBeat ? 'test' : `device:${settings.micId}`)
   // A remembered mic that is not here tonight should not stop the show.
   if (!testBeat && sound.source === 'none' && settings.micId) await listenTo('device:')
@@ -360,8 +473,10 @@ async function start(testBeat: boolean) {
   if (cameras.current?.state !== 'live') {
     const first = cameras.list.findIndex((c) => c.state === 'live')
     if (first >= 0) switchTo(first)
-    else if (saved.length) await cameras.add()
+    else if (saved.length) await cameras.add({ role: 'performer' })
   }
+  // No camera at all is still a show.
+  if (cameras.current?.state !== 'live') showClip(clips.list[0], false)
 }
 $('start').onclick = () => void start(false)
 $('demo').onclick = () => void start(true)
@@ -399,7 +514,51 @@ function measure(now: number) {
   $('speed').textContent = `${renderer!.canvas.height}p, ${fps} fps`
 }
 
-const rgb = (hex: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number]
+function rgb(hex: string): Color {
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as Color
+}
+
+let personSeen = -1e9
+/** Brings in new frames. The performer's each come paired with a cut-out. */
+function takeFrames(backdrop: Backdrop) {
+  const r = renderer!
+  if (backdrop && 'video' in backdrop && r.hold(backdrop)) r.take(backdrop, null, false)
+  if (clipOnAir) {
+    const p = clipOnAir.picture
+    if (p && r.hold(p)) r.take(p, null, true)
+    return
+  }
+  const c = cameras.current
+  if (!c || c.state !== 'live') return
+  if (c.role === 'audience' || finder.state !== 'ready') {
+    if (r.hold(c)) r.take(c, null, true)
+  } else if (finder.idle && r.hold(c)) {
+    finder.find(c.video, (mask) => {
+      if (c !== cameras.current || clipOnAir) return
+      if (mask && mask.person.area > 0.015) personSeen = performance.now()
+      r.take(c, mask, true)
+    })
+  }
+}
+
+function pickBackdrop(): Backdrop {
+  if (behind === 'nothing') return null
+  if (behind === 'crowd') return crowdCamera() ?? null
+  return behind.loop !== null ? { loop: behind.loop } : (behind.picture as Picture)
+}
+
+const CLIP_FEED = 100
+function feeds(): Feed[] {
+  return [
+    ...cameras.list.flatMap((c, id) => (c.state === 'live' ? [{ id, kind: c.role }] : [])),
+    ...clips.list.map((_, i) => ({ id: CLIP_FEED + i, kind: 'clip' as const })),
+  ]
+}
+
+/** The audience camera, for scenes that put the crowd behind the performer. */
+function crowdCamera() {
+  return cameras.list.find((c) => c.role === 'audience' && c.state === 'live' && c !== cameras.current)
+}
 
 function frame(now: number) {
   requestAnimationFrame(frame)
@@ -409,26 +568,46 @@ function frame(now: number) {
   last = now
 
   const { reaction, cues } = reactor.tick(dt, settings)
+  if (cues.kick) shot.beat++
+  const backdrop = pickBackdrop()
+  clips.play(clipOnAir, behind === 'crowd' || behind === 'nothing' ? null : behind)
+  takeFrames(backdrop)
+  const person = now - personSeen < 2500 || (clipOnAir !== null && personSeen > 0)
+  const canCut = !clipOnAir && cameras.current?.role === 'performer' && person
   if (settings.auto) {
-    const change = director.look(dt, cues, reactor.section)
-    if (change === 'look') setLook((settings.look + 1 + Math.floor(Math.random() * 3)) % 4, false)
-    if (change === 'variant') setVariant(settings.variants[settings.look] + 1, false)
-  }
-  if (settings.autoCut) {
-    const shots = cameras.list.map((c) => ({ role: c.role, live: c.state === 'live' }))
-    const to = director.camera(dt, cues, reactor.section, shots, cameras.active)
-    if (to !== null) switchTo(to, false)
+    const cut = director.next(dt, cues, reactor.section, reaction.tension, {
+      feeds: feeds(), onAir: clipOnAir ? CLIP_FEED + clips.list.indexOf(clipOnAir) : cameras.active,
+      mayCut: settings.autoCut, person, scenes: SCENE_OPTIONS,
+    })
+    if (cut) {
+      if (cut.look) {
+        settings.look = (settings.look + 1 + roll(3)) % 4
+        settings.variants[settings.look] = roll(LOOKS[settings.look].variants.length)
+      }
+      if (cut.colors) palette = PALETTES[(PALETTES.indexOf(palette) + 1 + roll(PALETTES.length - 1)) % PALETTES.length]
+      if (cut.feed !== null) {
+        if (cut.feed >= CLIP_FEED) showClip(clips.list[cut.feed - CLIP_FEED], false)
+        else switchTo(cut.feed, false)
+      }
+      setScene(cut.scene, false)
+    }
   }
 
   fitCanvas()
-  renderer.draw(cameras.current, reaction, {
+  const [accent, second] = colors()
+  // Nobody to cut out: show the whole camera instead of an empty stage.
+  const scene = SCENES[settings.scene].person && !canCut ? 0 : settings.scene
+  renderer.draw(backdrop, reaction, {
+    scene, ...shot, loop: clipOnAir?.loop ?? null, clip: clipOnAir !== null,
     look: settings.look, variant: settings.variants[settings.look], tunnel: settings.tunnel,
-    safe: settings.safe, blackout, intensity: settings.intensity, accent: rgb(settings.accent),
+    safe: settings.safe, blackout, intensity: settings.intensity, accent: rgb(accent), second: rgb(second),
   }, dt)
   drawSound(now)
   measure(now)
 }
 
 drawControls()
+drawClips()
+$('surprise').onclick = () => setScene((settings.scene + 1 + roll(SCENES.length - 1)) % SCENES.length)
 void fillSources()
 requestAnimationFrame(frame)

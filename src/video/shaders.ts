@@ -1,10 +1,12 @@
+import { SCENE_HEAD, STICK } from './scenes'
+
 /** Every picture effect. Each look bends the same way to the same sounds. */
 
 export const VERT = `#version 300 es
 out vec2 uv;
 void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); uv = p; gl_Position = vec4(p*2.-1.,0.,1.); }`
 
-const HEAD = `#version 300 es
+export const HEAD = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
 uniform vec2 uRes; uniform float uTime;
@@ -19,10 +21,9 @@ float luma(vec3 c){ return dot(c,vec3(.299,.587,.114)); }
 vec2 mirrorUv(vec2 p){ return 1.-abs(mod(p,2.)-1.); }
 `
 
-/** The shared body language: kick punches, bass bends, snare slices. */
+/** Shared by all looks: bass bends, snare slices. The kick moves the scene itself. */
 const REACT = `
 vec2 react(vec2 p){
-  p = (p-.5)*(1.-.2*uKick*uAmount)+.5;
   float b = uBass*uBass*uAmount;
   p.x += sin(p.y*5.+uTime*2.3)*b*.028;
   p.y += sin(p.x*7.-uTime*1.7)*b*.02;
@@ -33,21 +34,34 @@ vec2 react(vec2 p){
 }
 `
 
-/** Camera in, cropped to fill, lifted for dark rooms, torn when switching. */
-export const SOURCE = HEAD + `
-uniform sampler2D uCam,uOld; uniform vec2 uCamFit,uOldFit; uniform float uCut,uCamGain,uOldGain;
-vec3 lift(vec3 c,float g){ c*=g; c = c/(1.+max(luma(c)-.75,0.)); return clamp((c-.5)*1.12+.5,0.,1.); }
-vec2 fit(vec2 p,vec2 s){ return (p-.5)*s+.5; }
+/**
+ * Camera in: cropped to fill, lifted for dark rooms, with the person's outline
+ * in alpha. The outline is small and soft, so it snaps to edges in the picture.
+ */
+export const INGEST = HEAD + `
+uniform sampler2D uCam,uMask; uniform vec2 uCamFit; uniform float uCamGain,uHasMask;
+vec3 lift(vec3 c,float g){ c*=g; c=c/(1.+max(luma(c)-.75,0.)); return clamp((c-.5)*1.12+.5,0.,1.); }
 void main(){
-  vec2 cell = floor(uv*vec2(14.,9.));
-  float r = h2(cell+uSnareSeed);
-  float old = step(r,uCut);
-  float near = smoothstep(.0,.25,uCut)*step(abs(r-uCut),.18);
-  vec2 p = uv+vec2(near*(h2(cell+3.)-.5)*.3,0.);
-  vec3 a = lift(texture(uCam,fit(p,uCamFit)).rgb,uCamGain);
-  vec3 b = lift(texture(uOld,fit(p,uOldFit)).rgb,uOldGain);
-  o = vec4(mix(a,b,old),1.);
+  vec2 p=(uv-.5)*uCamFit+.5; vec3 c=texture(uCam,p).rgb; float a=0.;
+  if(uHasMask>.5){ float sum=0.; vec2 e=1./vec2(256.,144.);
+    for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){ vec2 q=p+vec2(x,y)*e; vec3 d=texture(uCam,q).rgb-c;
+      float w=exp(-dot(d,d)*60.-float(x*x+y*y)*.18); a+=w*texture(uMask,vec2(q.x,1.-q.y)).r; sum+=w; }
+    a/=sum; }
+  o=vec4(lift(c,uCamGain),a);
 }`
+
+/** Builds the scene, and tears from the previous picture when it changes. */
+export const sceneShader = (code: string) => HEAD + SCENE_HEAD + code + `
+uniform sampler2D uOld; uniform float uCut;
+void main(){
+  vec4 c=scene(moved(uv));
+  if(uCut>.001){ vec2 cell=floor(uv*vec2(14.,9.)); float r=h2(cell+uSnareSeed);
+    float near=step(abs(r-uCut),.16); vec2 q=uv+vec2(near*(h2(cell+3.)-.5)*.3,0.);
+    c=mix(c,vec4(texture(uOld,clamp(q,0.,1.)).rgb,0.),step(r,uCut)); }
+  o=clamp(c,0.,1.);
+}`
+
+export const STICKERS = HEAD + SCENE_HEAD + STICK
 
 export const SHRINK = HEAD + `
 uniform sampler2D uTex;
@@ -240,12 +254,23 @@ void main(){
 
 /** On top of any look: the mirror tunnel, then the drop tearing it all apart. */
 export const DESTROY = HEAD + `
-uniform sampler2D uTex,uPrev; uniform float uTunnel,uMono;
-vec3 get(vec2 p){ return texture(uTex,mirrorUv(p)).rgb; }
+uniform sampler2D uTex,uPrev,uScene; uniform float uTunnel,uMono,uSharp; uniform int uWreck;
+// The cut-out stays a real, sharp picture on top of the look, and gives in on hits
+vec3 get(vec2 p){ vec2 q=mirrorUv(p); vec4 s=texture(uScene,q); vec3 c=s.rgb;
+  if(uMono>.5) c=mix(vec3(smoothstep(.1,.8,luma(c))),uAccent*luma(c)*1.4,step(.45,max(max(c.r,c.g),c.b)-min(min(c.r,c.g),c.b)));
+  float row=step(h2(vec2(floor(q.y*26.),uSnareSeed+3.)),uSnare*uAmount*.7);
+  return mix(texture(uTex,q).rgb,c,s.a*uSharp*(1.-row)); }
 void main(){
   float force=clamp(uBlast+smoothstep(.62,1.,uChaos)*(.25*uKick+.5*uSnare),0.,1.)*uAmount;
   vec2 p=uv; vec2 asp=vec2(uRes.x/uRes.y,1.); float crack=0.;
-  if(force>.02){
+  bool all_=uBlast>.35;
+  if(force>.02&&uWreck==2&&!all_){ // Shuffle big blocks like a sliding puzzle
+    vec2 g=vec2(8.,5.), id=floor(p*g); float on=step(1.-.6*force,h2(id+uSnareSeed));
+    p+=on*floor((vec2(h2(id+uSnareSeed+2.),h2(id+uSnareSeed+4.))-.5)*5.)/g; }
+  if(force>.02&&uWreck==3&&!all_){ // Fold the picture onto itself
+    float a=floor(h1(uSnareSeed)*4.)*.7854; vec2 d=vec2(cos(a),sin(a)), q=(p-.5)*asp; float side=dot(q,d)-(h1(uSnareSeed+3.)-.5)*.5;
+    p-=2.*max(side,0.)*d/asp*min(1.,force*1.6); }
+  if(force>.02&&(uWreck==0||all_)){
     // Shatter into shards that fly apart
     float n=3.+floor(h1(uKickSeed+5.)*4.); vec2 g=p*asp*n; vec2 best=vec2(0.); float d1=9.,d2=9.;
     for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 c=floor(g)+vec2(x,y);
@@ -255,6 +280,8 @@ void main(){
     vec2 q=(p-m)*asp; q=mat2(cos(a),-sin(a),sin(a),cos(a))*q; p=q/asp+m;
     p+=(vec2(h2(best+uKickSeed+41.),h2(best+uKickSeed+43.))-.5)*.5*force;
     crack=(1.-smoothstep(.0,.05,d2-d1))*force;
+  }
+  if(force>.02&&(uWreck==1||all_)){
     // Smear: some bands stop dead and stretch sideways
     float band=floor(uv.y*mix(7.,18.,h1(uSnareSeed+2.)));
     float on=step(1.-.42*force,h2(vec2(band,uSnareSeed+8.)));
@@ -281,7 +308,8 @@ void main(){
 export const GRADE = HEAD + `
 uniform sampler2D uTex; uniform float uDim;
 void main(){ vec3 c=texture(uTex,uv).rgb;
-  c=mix(c,1.-c*.85,clamp(uFlash,0.,1.));
+  // Flip all at once: a half-way inversion is the same flat grey everywhere
+  c=uFlash>.22?1.-c*.88:c*(1.+uFlash*2.);
   vec2 d=uv-.5; c*=1.-dot(d,d)*.45;
   o=vec4(c*(1.-uDim),1.); }`
 
@@ -291,26 +319,31 @@ void main(){ vec3 c=texture(uTex,uv).rgb;
  */
 export const LIMIT_CELLS = 8 * 5
 export const LIMIT = HEAD + `
-uniform sampler2D uTex,uState; uniform float uDt,uSafe,uFresh;
-const float RATE=.3, BURST=.3;
+uniform sampler2D uTex,uShown,uState; uniform float uDt,uSafe,uFresh;
+const float RATE=.2, BURST=.22;
+float light(sampler2D t,vec2 cell){ float sum=0.; for(int y=0;y<12;y++) for(int x=0;x<12;x++){
+  vec3 c=pow(texture(t,(cell+(vec2(x,y)+.5)/12.)/uRes).rgb,vec3(2.2)); sum+=dot(c,vec3(.2126,.7152,.0722)); } return sum/144.; }
 void main(){
-  vec2 cell=floor(uv*uRes); float want=0.;
-  for(int y=0;y<12;y++) for(int x=0;x<12;x++){
-    vec3 c=texture(uTex,(cell+(vec2(x,y)+.5)/12.)/uRes).rgb; c=pow(c,vec3(2.2)); want+=dot(c,vec3(.2126,.7152,.0722)); }
-  want/=144.;
-  vec4 s=texelFetch(uState,ivec2(cell),0); float shown=s.r, budget=min(BURST,s.g+uDt*RATE);
-  if(uFresh>.5||uSafe<.5){ o=vec4(want,BURST,0.,1.); return; }
-  float move=clamp(want-shown,-budget,budget);
-  float keep=abs(want-shown)>1e-4?1.-abs(move)/abs(want-shown):0.;
-  o=vec4(shown+move,budget-abs(move),keep,1.);
+  vec2 cell=floor(uv*uRes); float want=light(uTex,cell), shown=light(uShown,cell);
+  vec4 s=texelFetch(uState,ivec2(cell),0);
+  if(uFresh>.5||uSafe<.5){ o=vec4(1.,BURST,0.,want); return; }
+  // Pay for what really reached the screen last time, not for what was planned
+  float budget=clamp(s.g+uDt*RATE-abs(shown-s.a),-.3,BURST), room=max(budget,0.);
+  float aim=clamp(want,shown-room,shown+room);
+  float gain=want>aim?aim/max(want,1e-4):1.;
+  float keep=want<aim?clamp((aim-want)/max(shown-want,1e-4),0.,1.):0.;
+  o=vec4(gain,budget,keep,shown);
 }`
 
-/** Step 2: where an area hit its limit, hold on to the picture already shown. */
+/**
+ * Step 2: where an area would jump up too fast, turn it down; the picture stays
+ * sharp. Where it would go dark too fast, let the last picture linger instead.
+ */
 export const OUTPUT = HEAD + `
 uniform sampler2D uTex,uPrev,uState;
-void main(){ float k=clamp(texture(uState,uv).b,0.,1.);
-  vec3 now=pow(texture(uTex,uv).rgb,vec3(2.2)), was=pow(texture(uPrev,uv).rgb,vec3(2.2));
-  o=vec4(pow(mix(now,was,k),vec3(1./2.2)),1.); }`
+void main(){ vec4 s=texture(uState,uv);
+  vec3 now=pow(texture(uTex,uv).rgb,vec3(2.2))*s.r, was=pow(texture(uPrev,uv).rgb,vec3(2.2));
+  o=vec4(pow(clamp(mix(now,was,s.b),0.,1.),vec3(1./2.2)),1.); }`
 
 export const COPY = HEAD + `
 uniform sampler2D uTex; void main(){ o=vec4(texture(uTex,uv).rgb+(h2(uv*uRes+fract(uTime)*17.)-.5)/255.,1.); }`

@@ -1,0 +1,2 @@
+person.tflite is the MediaPipe Selfie Segmentation model (landscape) by Google, Apache License 2.0.
+https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter

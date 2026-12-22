@@ -15,6 +15,9 @@ export interface Camera {
 
 export const MAX_CAMERAS = 4
 
+/** Drops the hardware code Chrome puts after the name. */
+const cleanName = (label: string) => label.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, '')
+
 type Saved = Pick<Camera, 'deviceId' | 'name' | 'role' | 'flip'>
 
 /** Keeps every added camera running, so switching between them is instant. */
@@ -82,21 +85,31 @@ export class Cameras {
 
   lastError = ''
 
+  private request(deviceId: string) {
+    return navigator.mediaDevices.getUserMedia({
+      video: {
+        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+        width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 },
+      },
+    })
+  }
+
   private async open(camera: Camera) {
     camera.state = 'starting'
     this.lastError = ''
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          ...(camera.deviceId ? { deviceId: { exact: camera.deviceId } } : {}),
-          width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 },
-        },
+      const stream = await this.request(camera.deviceId).catch(async (e: Error) => {
+        // Browsers hand out new ids now and then. The name still tells which it is.
+        const used = this.list.filter((c) => c !== camera).map((c) => c.deviceId)
+        const same = (await this.devices()).find((d) => cleanName(d.label) === camera.name && !used.includes(d.deviceId))
+        if (e.name !== 'OverconstrainedError' || !same || same.deviceId === camera.deviceId) throw e
+        return this.request(same.deviceId)
       })
       if (!this.list.includes(camera)) return stream.getTracks().forEach((t) => t.stop())
       const track = stream.getVideoTracks()[0]
       camera.stream = stream
       camera.deviceId = track.getSettings().deviceId ?? camera.deviceId
-      camera.name = track.label.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, '') || camera.name
+      camera.name = cleanName(track.label) || camera.name
       camera.video.srcObject = stream
       await camera.video.play()
       camera.state = 'live'

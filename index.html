@@ -31,6 +31,14 @@
           </div>
         </div>
         <p id="message" class="message" role="status"></p>
+        <section class="scene-bar" aria-labelledby="h-clips">
+          <header><h2 id="h-clips">Clips</h2><span class="tag">Next <kbd>C</kbd></span><button id="add-clip">Add your videos</button><input id="clip-files" type="file" accept="video/*" multiple hidden /></header>
+          <div id="clips" class="clips" role="group" aria-label="Clips"></div>
+        </section>
+        <section class="scene-bar" aria-labelledby="h-scene">
+          <header><h2 id="h-scene">Scene</h2><button id="surprise">Surprise me <kbd>N</kbd></button><button id="auto" class="switch" aria-pressed="false">Direct the show by itself <kbd>A</kbd></button></header>
+          <div id="scenes" class="scenes" role="group" aria-label="Scene"></div>
+        </section>
       </section>
 
       <aside class="right">
@@ -50,7 +58,7 @@
         </section>
 
         <section aria-labelledby="h-look">
-          <header><h2 id="h-look">Look</h2><button id="auto" class="switch" aria-pressed="false">Change by itself <kbd>A</kbd></button></header>
+          <header><h2 id="h-look">Look</h2></header>
           <div id="looks" class="looks" role="group" aria-label="Look"></div>
           <div id="variants" class="variants" role="group" aria-label="Version of this look"></div>
           <div class="field slider">
@@ -63,7 +71,8 @@
           <header><h2 id="h-more">Picture</h2><span id="speed" class="tag"></span></header>
           <div class="toggles">
             <button id="tunnel" class="switch" aria-pressed="false">Mirror tunnel <kbd>M</kbd></button>
-            <button id="autocut" class="switch" aria-pressed="false">Switch cameras by itself <kbd>X</kbd></button>
+            <button id="autocut" class="switch" aria-pressed="false">Cut between cameras and clips <kbd>X</kbd></button>
+            <button id="autocolor" class="switch" aria-pressed="false">Change colours by itself</button>
             <button id="safe" class="switch" aria-pressed="false">Limit flashing</button>
           </div>
           <div class="row two">
@@ -73,7 +82,7 @@
                 <option value="720">Normal</option>
                 <option value="1080">High</option>
               </select></div>
-            <div class="field"><label for="accent">Accent colour</label><input id="accent" type="color" /></div>
+            <div class="field"><label for="accent">My colour</label><input id="accent" type="color" /></div>
           </div>
         </section>
       </aside>
