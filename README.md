@@ -37,9 +37,12 @@ Then press **Test picture**. The setup is right when the thin red line shows on 
 
 ## Getting good sound
 
-1. Best: a cable from the mixer's record or booth output into an audio interface. Pick it under **Listen to**.
-2. Works anywhere: the laptop microphone.
-3. At home: **A track from this computer** plays one of your files, and **Test beat** needs nothing at all.
+1. Best at a gig: a cable from the mixer's record or booth output into an audio interface. Pick it under **Listen to**.
+2. Music playing on the same computer, such as SoundCloud: press **Sound from a tab**, choose the tab, and leave its audio switch on. For DJ software, share the entire screen with its system audio; on a Mac that needs a recent Chrome and macOS 14.2 or later. Chrome and Edge only.
+3. Works anywhere: the laptop microphone. It hears the room, so not headphones.
+4. At home: **Play a track** plays one of your files, and **Test beat** needs nothing at all.
+
+Safari works with the microphone, a cable and your own tracks. It cannot pass on the sound of another tab.
 
 The sound panel shows every kick, snare and hi-hat as it is heard. If hits are missing, raise **Sensitivity**. If it reacts to talking, lower it.
 

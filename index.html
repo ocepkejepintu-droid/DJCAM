@@ -80,9 +80,11 @@
           <div class="field">
             <label for="sound-source">Listen to</label>
             <select id="sound-source"></select>
-            <input id="track" type="file" accept="audio/*" hidden />
+            <input id="track" type="file" accept="audio/*,.mp3,.m4a,.wav,.flac,.aac" hidden />
           </div>
+          <div class="row two"><button id="share-sound">Sound from a tab</button><button id="play-track">Play a track</button></div>
           <p id="verdict" class="verdict">Not listening yet</p>
+          <p id="sound-hint" class="hint"></p>
           <canvas id="hearing" class="hearing" role="img" aria-label="Kicks, snares, hi-hats and bass heard in the last six seconds"></canvas>
           <div class="field slider">
             <label for="sensitivity">Sensitivity</label>

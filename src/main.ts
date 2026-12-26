@@ -1,7 +1,7 @@
 import '@fontsource-variable/archivo/wdth.css'
 import './style.css'
 import type { AudioFrame, Section } from './audio/analyzer'
-import { SoundInput } from './audio/input'
+import { CAN_SHARE_SOUND, SoundInput } from './audio/input'
 import { Hearing } from './hearing'
 import { Output, OUTPUT_DEFAULTS, PANELS, problemWith, renderSize, shapeOf, testPicture, wallPixels } from './output'
 import { Cameras, MAX_CAMERAS, type Role } from './video/cameras'
@@ -39,6 +39,8 @@ const hearing = new Hearing($<HTMLCanvasElement>('hearing'))
 let latest: AudioFrame | null = null
 let heardAt = 0
 let running = false
+/** What was being listened to, so a lost input can be explained. */
+let lastSource = ''
 let blackout = false
 
 const sound = new SoundInput((f) => {
@@ -49,7 +51,8 @@ const sound = new SoundInput((f) => {
 })
 sound.setSensitivity(settings.sensitivity)
 sound.onLost = () => {
-  soundError = 'The sound input was unplugged. Plug it back in, then choose it again.'
+  soundError = lastSource === 'computer' ? 'Sharing the sound was stopped. Press Sound from a tab to start again.'
+    : 'The sound input was unplugged. Plug it back in, then choose it again.'
   void fillSources()
 }
 
@@ -220,8 +223,9 @@ async function fillSources() {
   group.label = 'Microphone or mixer cable'
   if (inputs.length) for (const d of inputs) group.append(new Option(d.label || 'Microphone', `device:${d.deviceId}`))
   else group.append(new Option('Microphone', 'device:'))
-  source.replaceChildren(new Option('Nothing', 'none'), group, new Option('A track from this computer…', 'file'), new Option('Test beat', 'test'))
-  const id = inputs.some((d) => d.deviceId === settings.micId) ? settings.micId : inputs[0]?.deviceId ?? ''
+  source.replaceChildren(new Option('Nothing', 'none'), group, ...(CAN_SHARE_SOUND ? [new Option('A tab or this computer', 'computer')] : []), new Option('A track from this computer', 'file'), new Option('Test beat', 'test'))
+  // Show the input that is really in use, not the one that was asked for.
+  const id = [sound.deviceId, settings.micId].find((x) => inputs.some((d) => d.deviceId === x)) ?? inputs[0]?.deviceId ?? ''
   source.value = sound.source === 'device' ? `device:${id}` : sound.source
 }
 
@@ -232,6 +236,7 @@ async function listenTo(value: string) {
   try {
     if (value === 'none') sound.stop()
     else if (value === 'test') await sound.useTestBeat()
+    else if (value === 'computer') await sound.useComputer()
     else if (value === 'file') { $<HTMLInputElement>('track').click(); return void fillSources() }
     else {
       const id = value.slice('device:'.length)
@@ -241,15 +246,25 @@ async function listenTo(value: string) {
     }
   } catch (e) {
     const name = (e as Error).name
-    soundError = (name === 'NotAllowedError' ? 'The browser blocked the microphone. Allow it from the icon in the address bar, then choose it again.'
+    if (value === 'computer') {
+      // Closing the picker is a choice, not a fault. Whatever was on keeps playing.
+      if (name !== 'NotAllowedError') say('That was shared without sound. Try again: choose the tab, and turn on the switch that shares its audio.')
+      else say('Nothing was shared. If the browser never asked, allow Chrome under Screen & System Audio Recording in the Mac\'s Privacy settings.')
+    } else soundError = (name === 'NotAllowedError' ? 'The browser blocked the microphone. Allow it from the icon in the address bar, then choose it again.'
       : name === 'NotFoundError' || name === 'OverconstrainedError' ? 'That sound input is not connected. Plug it in or choose another.'
       : 'That sound input did not start. Close other apps using it, then choose it again.')
     console.error(e)
   }
   if (sound.source === 'none') latest = null
+  lastSource = sound.source
   await fillSources()
 }
 source.onchange = () => void listenTo(source.value)
+$('play-track').onclick = () => $<HTMLInputElement>('track').click()
+$('share-sound').onclick = () => {
+  if (CAN_SHARE_SOUND) void listenTo('computer')
+  else say('This browser does not let a page hear other tabs. Open DJCAM in Chrome or Edge for that. Here you can play a track, or turn the speakers up so the microphone hears the music.')
+}
 $<HTMLInputElement>('track').onchange = async (e) => {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
@@ -258,6 +273,7 @@ $<HTMLInputElement>('track').onchange = async (e) => {
   soundError = ''
   try {
     await sound.useFile(file)
+    lastSource = 'file'
     say(`Playing ${file.name}`)
   } catch {
     say('That file did not play. Try an MP3 or WAV.')
@@ -270,6 +286,14 @@ const SECTION_NAMES: Record<Section, string> = {
   silent: 'No music', groove: 'Groove', breakdown: 'Breakdown', build: 'Building up', drop: 'Drop',
 }
 
+const SILENT = {
+  none: '',
+  device: 'No sound coming in. Check the cable or the mic.',
+  computer: 'No sound from there yet. Is the music playing?',
+  file: 'The track is silent. Try another one.',
+  test: 'The test beat is not playing. Choose it again.',
+}
+
 function drawSound(now: number) {
   const verdict = $('verdict')
   let text = 'Not listening yet'
@@ -279,7 +303,7 @@ function drawSound(now: number) {
   if (sound.source !== 'none') {
     if (sound.blocked) [text, bad] = ['Click anywhere to start the sound', true]
     else if (!live || !latest) text = 'Starting'
-    else if (latest.db < -75) [text, bad] = ['No sound coming in. Check the cable or the mic.', true]
+    else if (latest.db < -75) [text, bad] = [SILENT[sound.source], true]
     else if (latest.section === 'silent') text = 'Sound is on, waiting for music'
     else if (latest.peak > 0.985 && sound.source === 'device') [text, bad] = ['Too loud, it is distorting. Turn the input down.', true]
     else if (latest.db < -48) [text, bad] = ['Hearing music, but quietly. Turn it up if hits are missed.', true]
@@ -287,6 +311,10 @@ function drawSound(now: number) {
   }
   if (verdict.textContent !== text) verdict.textContent = text
   verdict.classList.toggle('bad', bad)
+  const hint = sound.source !== 'device' ? '' : sound.filtered
+    ? 'This browser removes the computer\'s own music from the microphone. Play the music from another device, use a cable, or press Sound from a tab.'
+    : 'The microphone hears the room, not your headphones or other tabs.'
+  if ($('sound-hint').textContent !== hint) $('sound-hint').textContent = hint
   const tag = live && latest && sound.source !== 'none' ? SECTION_NAMES[latest.section] : 'Off'
   if ($('section').textContent !== tag) $('section').textContent = tag
   hearing.draw(now / 1000)
@@ -455,7 +483,7 @@ function pressed(e: KeyboardEvent) {
   actions[key]?.()
 }
 addEventListener('keyup', (e) => { if (e.key === ' ' && running && (e.target as HTMLElement).tagName === 'BUTTON') e.preventDefault() })
-addEventListener('pointerdown', () => { if (sound.blocked) void sound.resume() })
+for (const e of ['pointerdown', 'click', 'keydown']) addEventListener(e, () => sound.touch())
 
 let idleTimer = 0
 stage.onpointermove = () => {
@@ -572,7 +600,9 @@ async function start(testBeat: boolean) {
   void keepAwake()
   finder.start()
   void clips.restore().catch(() => {})
-  await listenTo(testBeat ? 'test' : `device:${settings.micId}`)
+  // A track or a tab chosen before the start stays on.
+  if (testBeat || sound.source === 'none') await listenTo(testBeat ? 'test' : `device:${settings.micId}`)
+  else await fillSources()
   // A remembered mic that is not here tonight should not stop the show.
   if (!testBeat && sound.source === 'none' && settings.micId) await listenTo('device:')
   if (saved.length) for (const c of saved) await cameras.add(c)
@@ -721,6 +751,7 @@ function idle(now: number) {
     safe: true, blackout: false, intensity: 0.5, inks: PALETTES[0].map(rgb) as [Color, Color, Color, Color],
   }, dt)
   output.draw(testCard ?? renderer!.canvas, settings.output)
+  drawSound(performance.now())
   glowBehind()
 }
 
