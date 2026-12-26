@@ -3,6 +3,7 @@ import './style.css'
 import type { AudioFrame, Section } from './audio/analyzer'
 import { SoundInput } from './audio/input'
 import { Hearing } from './hearing'
+import { Output, OUTPUT_DEFAULTS, PANELS, problemWith, renderSize, shapeOf, testPicture, wallPixels } from './output'
 import { Cameras, MAX_CAMERAS, type Role } from './video/cameras'
 import { Clips, type Clip, type Picture } from './video/clips'
 import { Director, type Feed } from './video/director'
@@ -16,13 +17,13 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const settings = {
   version: 2, scene: 1, look: 1, variants: [0, 0, 0, 0], auto: true, autoColor: true, autoCut: true, tunnel: false, safe: true,
   intensity: 0.65, sensitivity: 0.5, quality: 720, accent: '#ff6a2b',
-  cameras: [] as ReturnType<Cameras['save']>, micId: '',
+  cameras: [] as ReturnType<Cameras['save']>, micId: '', output: { ...OUTPUT_DEFAULTS },
 }
 try {
   const saved = JSON.parse(localStorage.getItem('djcam') ?? '{}')
   // Settings from the first design: keep the gear, start with the new picture.
   if (saved.version !== settings.version) for (const k of ['version', 'scene', 'look', 'variants', 'tunnel', 'accent']) delete saved[k]
-  Object.assign(settings, saved)
+  Object.assign(settings, saved, { output: { ...OUTPUT_DEFAULTS, ...saved.output } })
 } catch { /* damaged settings: start fresh */ }
 const save = () => localStorage.setItem('djcam', JSON.stringify(settings))
 
@@ -432,10 +433,11 @@ addEventListener('change', (e) => {
   if (el.tagName === 'SELECT' || (el as HTMLInputElement).type === 'color') el.blur()
 })
 
-addEventListener('keydown', (e) => {
+addEventListener('keydown', pressed)
+function pressed(e: KeyboardEvent) {
   const el = e.target as HTMLElement
   if (e.metaKey || e.ctrlKey || e.altKey || $<HTMLDialogElement>('flash-dialog').open) return
-  if (el.tagName === 'SELECT' || (el as HTMLInputElement).type === 'color') return
+  if (el.tagName === 'SELECT' || ['color', 'number'].includes((el as HTMLInputElement).type)) return
   const key = e.key.toUpperCase()
   if (key === 'ARROWUP' || key === 'ARROWDOWN') { e.preventDefault(); return nudge(key === 'ARROWUP' ? 0.05 : -0.05) }
   // Space must always mean "hit", not "press whatever was clicked last".
@@ -445,13 +447,13 @@ addEventListener('keydown', (e) => {
   if (look >= 0) return look === settings.look ? setVariant(settings.variants[look] + 1) : setLook(look)
   if (/^[1-4]$/.test(key)) return switchTo(+key - 1)
   const actions: Record<string, () => void> = {
-    ' ': hit, D: drop, B: setBlackout, F: () => void toggleFullscreen(),
+    ' ': hit, D: drop, B: setBlackout, F: () => void toggleFullscreen(), O: sendOut,
     N: () => setScene((settings.scene + 1 + roll(SCENES.length - 1)) % SCENES.length),
     C: () => showClip(clips.list[((clipOnAir ? clips.list.indexOf(clipOnAir) : roll(clips.list.length)) + 1) % clips.list.length]),
     A: () => toggle('auto'), X: () => toggle('autoCut'), M: () => toggle('tunnel'),
   }
   actions[key]?.()
-})
+}
 addEventListener('keyup', (e) => { if (e.key === ' ' && running && (e.target as HTMLElement).tagName === 'BUTTON') e.preventDefault() })
 addEventListener('pointerdown', () => { if (sound.blocked) void sound.resume() })
 
@@ -460,6 +462,100 @@ stage.onpointermove = () => {
   stage.classList.remove('idle')
   clearTimeout(idleTimer)
   idleTimer = window.setTimeout(() => stage.classList.add('idle'), 1500)
+}
+
+// --- Second screen ---------------------------------------------------------
+
+const output = new Output()
+output.say = say
+output.onKey = pressed
+output.onWindow = (doc) => {
+  clips.moveTo(doc ?? document)
+  if (doc && running) void keepAwake()
+}
+/** The test picture, while it covers the show. */
+let testCard: HTMLCanvasElement | null = null
+
+/** Starts the second screen, or finishes filling it. Never stops it by accident. */
+function sendOut() {
+  if (output.state === 'waiting') output.fill()
+  else if (output.state === 'off') void output.open(settings.output.screen)
+}
+$('send').onclick = () => (output.state === 'live' || output.state === 'window' ? output.close() : sendOut())
+$('send-window').onclick = () => output.openWindow()
+$('test-picture').onclick = () => { showTest(!testCard) }
+// Any click on the controls is enough to finish filling the screen.
+addEventListener('pointerdown', (e) => {
+  if (output.state === 'waiting' && !$('send').contains(e.target as Node)) output.fill()
+})
+addEventListener('beforeunload', (e) => { if (output.state === 'live') e.preventDefault() })
+addEventListener('pagehide', () => output.close())
+
+function showTest(on: boolean) {
+  testCard?.remove()
+  testCard = on ? testPicture(shapeOf(settings.output, output.signal)) : null
+  if (testCard) { testCard.className = 'test'; stage.append(testCard) }
+  $('test-picture').setAttribute('aria-pressed', String(on))
+}
+
+const outScreen = $<HTMLSelectElement>('out-screen')
+const outNumber = (id: string) => $<HTMLInputElement>(id)
+$<HTMLSelectElement>('wall-panel').append(...PANELS.map((p) => new Option(p.name, String(p.perMetre), false, p.name === 'P3.9')))
+
+function drawOutput() {
+  const o = settings.output
+  const { state } = output
+  $('send').textContent = { off: 'Send to second screen', waiting: 'Fill the screen', live: 'Stop second screen', window: 'Close the window' }[state]
+  $('send').classList.toggle('primary', state === 'off' || state === 'waiting')
+  $('send-window').hidden = state !== 'off'
+  const size = output.signal
+  $('out-state').textContent = { off: 'Off', waiting: 'One more click', live: `Live, ${size?.w} × ${size?.h}`, window: 'In a window' }[state]
+  $('out-state').classList.toggle('live', state === 'live')
+  const { screens } = output
+  outScreen.replaceChildren(...screens.map((s) => new Option(`${s.name}, ${s.signal.w} × ${s.signal.h}`, s.id)))
+  outScreen.value = screens.find((s) => s.id === o.screen)?.id ?? screens[0]?.id ?? ''
+  $('out-screen-field').hidden = screens.length < 2
+  $<HTMLSelectElement>('out-kind').value = o.kind
+  $('led').hidden = o.kind !== 'led'
+  $('led-at').hidden = o.fit !== 'exact'
+  $<HTMLSelectElement>('led-fit').value = o.fit
+  for (const [id, x] of [['led-w', o.width], ['led-h', o.height], ['led-x', o.x], ['led-y', o.y], ['out-bright', o.brightness]] as const) {
+    if (document.activeElement !== $(id)) outNumber(id).value = String(x)
+  }
+  const signal = size && state !== 'window' ? size : screens.find((s) => s.id === outScreen.value)?.signal
+  $('led-problem').textContent = signal ? problemWith(o, signal) : ''
+  const shape = shapeOf(o, state === 'window' ? null : signal ?? null)
+  stage.style.setProperty('--shape', `${shape.w} / ${shape.h}`)
+}
+function outputChanged() {
+  save()
+  drawOutput()
+  if (testCard) showTest(true)
+}
+output.onChange = () => { drawOutput(); if (testCard) showTest(true) }
+outScreen.onchange = () => {
+  settings.output.screen = outScreen.value
+  outputChanged()
+  if (output.state !== 'off') void output.open(outScreen.value)
+}
+$<HTMLSelectElement>('out-kind').onchange = (e) => { settings.output.kind = (e.target as HTMLSelectElement).value as 'screen' | 'led'; outputChanged() }
+$<HTMLSelectElement>('led-fit').onchange = (e) => { settings.output.fit = (e.target as HTMLSelectElement).value as 'exact' | 'stretch'; outputChanged() }
+for (const [id, key, low, high] of [['led-w', 'width', 16, 16384], ['led-h', 'height', 16, 16384], ['led-x', 'x', 0, 16384], ['led-y', 'y', 0, 16384]] as const) {
+  outNumber(id).onchange = () => {
+    const n = Math.round(outNumber(id).valueAsNumber)
+    if (Number.isFinite(n)) settings.output[key] = Math.min(high, Math.max(low, n))
+    outNumber(id).value = String(settings.output[key])
+    outputChanged()
+  }
+}
+outNumber('out-bright').oninput = () => { settings.output.brightness = outNumber('out-bright').valueAsNumber; save() }
+$('wall-use').onclick = () => {
+  const [w, h] = ['wall-w', 'wall-h'].map((id) => outNumber(id).valueAsNumber)
+  const per = +$<HTMLSelectElement>('wall-panel').value
+  if (!(w > 0 && h > 0)) return
+  settings.output.width = wallPixels(w, per)
+  settings.output.height = wallPixels(h, per)
+  outputChanged()
 }
 
 // --- Start -----------------------------------------------------------------
@@ -493,7 +589,9 @@ $('start').onclick = () => void start(false)
 $('demo').onclick = () => void start(true)
 
 async function keepAwake() {
-  try { await navigator.wakeLock?.request('screen') } catch { /* not allowed on battery saver */ }
+  // A covered window cannot keep the computer awake, so the second screen does it.
+  const w = output.win ?? window
+  try { await w.navigator.wakeLock?.request('screen') } catch { /* not allowed on battery saver */ }
 }
 document.addEventListener('visibilitychange', () => { if (running && !document.hidden) void keepAwake() })
 
@@ -506,11 +604,30 @@ let since = last
 let slowFor = 0
 
 function fitCanvas() {
-  const full = document.fullscreenElement === stage
-  const aspect = full ? stage.clientWidth / stage.clientHeight : 16 / 9
-  const h = Math.round((settings.quality * shrink) / 2) * 2
-  renderer!.resize(Math.round((h * aspect) / 2) * 2, h)
+  const full = document.fullscreenElement === stage && output.state === 'off' && settings.output.kind === 'screen'
+  const signal = output.state === 'window' ? null : output.signal
+  const shape = full ? { w: stage.clientWidth * devicePixelRatio, h: stage.clientHeight * devicePixelRatio } : shapeOf(settings.output, signal)
+  const { w, h } = renderSize(shape, settings.quality, shrink)
+  renderer!.resize(w, h)
 }
+
+/**
+ * The next frame is timed by whichever window can be seen. A covered window gets
+ * no frames, and the wall must not freeze when DJ software covers the controls.
+ */
+let ticket = 0
+let lastTick = performance.now()
+function schedule() {
+  const mine = ++ticket
+  const w = output.win && !output.win.closed && output.win.document.visibilityState === 'visible' ? output.win : window
+  w.requestAnimationFrame(() => {
+    if (mine !== ticket) return
+    lastTick = performance.now()
+    schedule()
+    frame(lastTick)
+  })
+}
+setInterval(() => { if (performance.now() - lastTick > 400) schedule() }, 250)
 
 function measure(now: number) {
   frames++
@@ -520,9 +637,9 @@ function measure(now: number) {
   since = now
   // Too slow for three seconds: draw a smaller picture instead of a late one.
   const target = settings.quality === 540 ? 24 : 45
-  slowFor = fps < target && !document.hidden ? slowFor + 1 : 0
+  slowFor = fps < target && (output.win || !document.hidden) ? slowFor + 1 : 0
   if (slowFor >= 3 && settings.quality * shrink > 360) { shrink *= 0.8; slowFor = 0 }
-  $('speed').textContent = `${renderer!.canvas.height}p, ${fps} fps`
+  $('speed').textContent = `${renderer!.canvas.width} × ${renderer!.canvas.height}, ${fps} fps`
 }
 
 function rgb(hex: string): Color {
@@ -595,18 +712,19 @@ function idle(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000)
   if (now - last < 30) return
   last = now
-  renderer!.resize(960, 540)
+  const size = renderSize(shapeOf(settings.output, output.state === 'window' ? null : output.signal), 540, 1)
+  renderer!.resize(size.w, size.h)
   const { reaction } = reactor.tick(dt, settings)
   tint(PALETTES[0])
   renderer!.draw(null, reaction, {
     scene: 0, pick: 1, move: 0, beat: 0, wreck: 0, loop: 1, clip: true, look: 1, variant: 1, tunnel: false,
     safe: true, blackout: false, intensity: 0.5, inks: PALETTES[0].map(rgb) as [Color, Color, Color, Color],
   }, dt)
+  output.draw(testCard ?? renderer!.canvas, settings.output)
   glowBehind()
 }
 
 function frame(now: number) {
-  requestAnimationFrame(frame)
   if (!renderer) return
   if (!running) return idle(now)
   if (settings.quality === 540 && now - last < 30) return
@@ -650,6 +768,7 @@ function frame(now: number) {
     safe: settings.safe, blackout, intensity: settings.intensity, inks: now4.map(rgb) as [Color, Color, Color, Color],
   }, dt)
   glowBehind()
+  output.draw(testCard ?? renderer.canvas, settings.output)
   drawSound(now)
   measure(now)
 }
@@ -658,4 +777,6 @@ drawControls()
 drawClips()
 $('surprise').onclick = () => setScene((settings.scene + 1 + roll(SCENES.length - 1)) % SCENES.length)
 void fillSources()
-requestAnimationFrame(frame)
+drawOutput()
+void output.look(false)
+schedule()

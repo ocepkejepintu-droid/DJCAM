@@ -18,7 +18,7 @@ vec3 mercury(vec2 q){
   vec2 e=vec2(.012,0.); float h=pour(q); vec2 g=vec2(pour(q+e.xy)-pour(q-e.xy),pour(q+e.yx)-pour(q-e.yx))/.024; vec3 n=normalize(vec3(-g*(.42+.25*uKick),1.));
   float y=n.y*2.1+n.x*.9+h*.6; float v=.04+.55*pow(.5+.5*sin(y*3.6),3.)+.7*pow(.5+.5*sin(y*6.1+1.5),14.); vec3 c=mix(vec3(v),ramp(v),.5); return c+pow(max(dot(n,normalize(vec3(-.5,.6,.62))),0.),50.)*.8; }
 vec3 spheres(vec2 q){
-  vec3 c=mesh(uv,uTravel+20.)*.55; for(int i=0;i<6;i++){ float n=float(i), t=uTravel*(.16+.04*n)+n*1.7; vec2 at=vec2(sin(t)*.7,cos(t*.8+n)*.3); float R=(.09+.05*n*.55)*(1.+.22*uKick*h1(n+uKickSeed)); vec2 v=(q-at)/R; float r=length(v);
+  vec3 c=mesh(uv,uTravel+20.)*.55; for(int i=0;i<6;i++){ float n=float(i), t=uTravel*(.16+.04*n)+n*1.7; vec2 at=vec2(sin(t)*.7*wide()/snug(),cos(t*.8+n)*.3/snug()); float R=(.09+.05*n*.55)*(1.+.22*uKick*h1(n+uKickSeed)); vec2 v=(q-at)/R; float r=length(v);
     c+=ramp(.65)*exp(-max(r-1.,0.)*5.)*.07*step(1.,r); if(r<1.02){ float z=sqrt(max(0.,1.-r*r)); vec2 b=uv-v*pow(r,3.)*.28; vec3 g=vec3(mesh(b*1.15,uTravel+20.).r,mesh(b,uTravel+20.).g,mesh(b*.87,uTravel+20.).b)*1.25; float f=pow(1.-z,2.4);
       g=g*(1.-.4*f)+ramp(.55+.4*v.y)*f*.85+pow(max(dot(vec3(v,z),normalize(vec3(-.5,.6,.62))),0.),70.); c=mix(c,g,smoothstep(1.,.985,r)); } } return c; }
 vec3 eclipse(vec2 q){
@@ -35,7 +35,7 @@ vec3 embers(vec2 q){
   vec3 c=mesh(uv*.8,uTravel*.7+50.)*.3; for(int l=0;l<4;l++){ float s=2.2+float(l)*1.6; vec2 g=q*s+vec2(uTravel*.12*float(l+1),-uTravel*(.18+.07*float(l))); vec2 id=floor(g); float r1=h2(id+float(l)*13.), r2=h2(id+7.+float(l)*5.);
     vec2 at=.5+.28*vec2(sin(uTravel*.6+r1*40.),cos(uTravel*.5+r2*40.)); float R=.03+.17*r1*r1, d=length(fract(g)-at); float on=step(.42,r2); float disc=smoothstep(R,R*(.72),d)*(.45+.55*smoothstep(0.,R,d));
     c+=ramp(.45+.5*r2)*disc*on*(.5+.9*uKick*step(.6,h2(id+uKickSeed))+.25*uBass)*(1.-R*3.); } return c; }
-void main(){ vec2 q=(uv-.5)*asp(); vec3 c;
+void main(){ vec2 q=(uv-.5)*asp()/snug(); vec3 c;
   if(uLoop==0) c=aurora(q); else if(uLoop==1) c=silk(q); else if(uLoop==2) c=mercury(q); else if(uLoop==3) c=spheres(q);
   else if(uLoop==4) c=eclipse(q); else if(uLoop==5) c=prismatic(q); else if(uLoop==6) c=ribs(q); else c=embers(q);
   o=vec4(clamp(c,0.,1.),0.); }`

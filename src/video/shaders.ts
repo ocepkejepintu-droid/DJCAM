@@ -24,6 +24,9 @@ float noise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*f*(f*(f*6.-15.)+10.);
 float luma(vec3 c){ return dot(c,vec3(.299,.587,.114)); }
 vec2 mirrorUv(vec2 p){ return 1.-abs(mod(p,2.)-1.); }
 vec2 asp(){ return vec2(uRes.x/uRes.y,1.); }
+/** For walls that are not 16:9: spreads things over the width, and shrinks them on narrow ones. */
+float wide(){ return uRes.x/uRes.y/1.78; }
+float snug(){ return min(1.,uRes.x/uRes.y/1.15); }
 mat2 turn(float a){ return mat2(cos(a),-sin(a),sin(a),cos(a)); }
 /** Mixes as light does, so colours meet cleanly instead of going muddy. */
 vec3 blend(vec3 a,vec3 b,float t){ return sqrt(mix(a*a,b*b,t)); }
@@ -61,11 +64,12 @@ vec3 prism(vec2 p,vec2 by,float soft){ vec3 c=vec3(0.),n=vec3(0.);
  * in alpha. The outline is small and soft, so it snaps to edges in the picture.
  */
 export const INGEST = HEAD + `
-uniform sampler2D uCam,uMask; uniform vec2 uCamFit; uniform float uCamGain,uHasMask;
+uniform sampler2D uCam,uMask; uniform vec2 uCamFit,uCamAt; uniform float uCamGain,uHasMask;
 vec3 lift(vec3 c,float g){ c*=g; c=c/(1.+max(luma(c)-.75,0.)); return clamp((c-.5)*1.12+.5,0.,1.); }
 void main(){
-  vec2 p=(uv-.5)*uCamFit+.5; vec3 c=texture(uCam,p).rgb; float a=0.;
-  if(uHasMask>.5){ float sum=0.; vec2 e=1./vec2(256.,144.);
+  // On very wide walls the camera repeats in mirror image on both sides of the person
+  vec2 r=(uv-.5)*uCamFit+uCamAt, p=mirrorUv(r); vec3 c=texture(uCam,p).rgb; float a=0.; vec2 on=step(vec2(0.),r)*step(r,vec2(1.));
+  if(uHasMask>.5&&on.x*on.y>.5){ float sum=0.; vec2 e=1./vec2(256.,144.);
     for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){ if(((x+y)&1)!=0) continue; vec2 q=p+vec2(x,y)*e; vec3 d=texture(uCam,q).rgb-c;
       float w=exp(-dot(d,d)*60.-float(x*x+y*y)*.18); a+=w*texture(uMask,vec2(q.x,1.-q.y)).r; sum+=w; }
     a/=sum; }
@@ -134,10 +138,10 @@ void main(){ vec3 c=g(0.,0.)*.25+(g(1.,0.)+g(-1.,0.)+g(0.,1.)+g(0.,-1.))*.125+(g
 export const GLASS = HEAD + REACT + `
 float smin(float a,float b,float k){ float h=max(k-abs(a-b),0.)/k; return min(a,b)-h*h*k*.25; }
 vec3 drop[6];
-void pourDrops(){ for(int i=0;i<6;i++){ float n=float(i), t=uTime*(.16+.05*n)+n*2.4+uPick; drop[i]=vec3(sin(t)*.68,cos(t*.83+n)*.34,.11+.075*h1(n+uPick)+.06*uBass+.1*uKick*uAmount); } }
+void pourDrops(){ for(int i=0;i<6;i++){ float n=float(i), t=uTime*(.16+.05*n)+n*2.4+uPick; drop[i]=vec3(sin(t)*.68*wide(),cos(t*.83+n)*.34,(.11+.075*h1(n+uPick)+.06*uBass+.1*uKick*uAmount)*snug()); } }
 float drops(vec2 q){ float d=9.; for(int i=0;i<6;i++) d=smin(d,length(q-drop[i].xy)-drop[i].z,.22); return d; }
-float panes(vec2 q){ float d=9.; for(int i=0;i<3;i++){ float n=float(i); vec2 c=vec2((n-1.)*.56+.06*sin(uTime*.3+n*2.),.1*sin(uTime*.24+n*1.9+uPick));
-    d=min(d,roundBox(q-c,vec2(.225+.03*uKick*uAmount*h1(n+uKickSeed),.31+.05*sin(uTime*.2+n)),.075)); } return d; }
+float panes(vec2 q){ float d=9.; for(int i=0;i<3;i++){ float n=float(i); vec2 c=vec2(((n-1.)*.56+.06*sin(uTime*.3+n*2.))*wide(),.1*sin(uTime*.24+n*1.9+uPick));
+    d=min(d,roundBox(q-c,vec2((.225+.03*uKick*uAmount*h1(n+uKickSeed))*min(wide(),1.9),.31+.05*sin(uTime*.2+n)),.075*snug())); } return d; }
 void main(){
   vec2 p=react(uv); vec3 c; vec3 white=mix(vec3(1.),uInk[3],.5);
   if(uVariant==0){

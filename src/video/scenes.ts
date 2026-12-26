@@ -26,7 +26,7 @@ vec4 past(vec2 p,float seconds){ float b=clamp(seconds*30.,0.,max(uFilled-2.,0.)
   vec4 c=mix(layer(p,i),layer(p,i+1.),b-i); c.a*=inside(p); return c; }
 vec4 me(vec2 p){ if(uAgo>.02) return past(p,uAgo); vec4 c=texture(uLive,clamp(p,0.,1.)); c.a*=inside(p); return c; }
 vec4 meAgo(vec2 p,float s){ return s+uAgo<.02?me(p):past(p,s+uAgo); }
-vec3 crowd(vec2 p){ vec2 q=(mirrorUv(p)-.5)*uCrowdFit+.5; vec3 c=texture(uCrowd,q).rgb*uCrowdGain; return clamp((c-.5)*1.08+.5,0.,1.); }
+vec3 crowd(vec2 p){ vec2 q=(mirrorUv(p)-.5)*uCrowdFit+.5; vec3 c=texture(uCrowd,mirrorUv(q)).rgb*uCrowdGain; return clamp((c-.5)*1.08+.5,0.,1.); }
 vec3 room(vec2 p){ return me(mirrorUv(p)).rgb; }
 float cut(float a){ return smoothstep(.3,.72,a); }
 /** Scale and move a cut-out while its feet stay on the bottom edge. */
@@ -75,8 +75,8 @@ vec4 scene(vec2 p){
     name: 'Bento', person: false, energy: 'fast',
     code: `
 vec4 scene(vec2 p){
-  float id=floor(float(uBeat)/4.)+uPick; vec2 q=p*asp(); float W=asp().x, gap=.012; float a=mix(.26,.44,h1(id+1.)), b=mix(.28,.4,h1(id+2.)); float x=p.x, col, x0, x1;
-  if(x<a){ col=0.; x0=0.; x1=a; } else if(x<a+b){ col=1.; x0=a; x1=a+b; } else { col=2.; x0=a+b; x1=1.; }
+  float id=floor(float(uBeat)/4.)+uPick; vec2 q=p*asp(); float W=asp().x, gap=.012; float a=mix(.26,.44,h1(id+1.)), b=mix(.28,.4,h1(id+2.)); if(asp().x<.9) a=1.1; float x=p.x, col, x0, x1;
+  if(x<a){ col=0.; x0=0.; x1=min(a,1.); } else if(x<a+b){ col=1.; x0=a; x1=a+b; } else { col=2.; x0=a+b; x1=1.; }
   float cutY=mix(.32,.68,h1(id+col*3.+4.)); bool two=h1(id+col*5.+6.)>.3; float y0=0.,y1=1.; if(two){ if(p.y<cutY) y1=cutY; else y0=cutY; }
   vec2 c=vec2(x0+x1,y0+y1)*.5, half_=vec2(x1-x0,y1-y0)*.5; float key=h2(vec2(col+id*3.,y0*7.+1.)); float d=roundBox((p-c)*asp(),half_*asp()-gap,.035);
   float zoom=mix(.34,.95,key)*(1.-.14*uKick*uAmount*h1(key+uKickSeed)); float big=max(half_.x,half_.y)*2.; vec2 at=(p-c)/big*zoom+mix(uFace,vec2(.5),smoothstep(.5,.95,zoom));
@@ -113,8 +113,8 @@ vec4 scene(vec2 p){
     code: `
 vec4 scene(vec2 p){
   vec3 b=uHasCrowd>.5?crowd(p)*.35:mesh(p,uTravel+uPick)*.6; vec4 o=vec4(b,0.); vec2 q=(p-.5)*asp();
-  for(int i=2;i>=0;i--){ float n=float(i), t=uTravel*(.35+.1*n)+n*2.6+uPick; vec2 c=i==0?vec2(.03*sin(t),.02*cos(t)):vec2(cos(t)*.62,sin(t*.8)*.27);
-    float R=(i==0?.37:.13+.03*n)+(i==0?.05:.03)*uKick*uAmount+.015*uBass; vec2 v=(q-c)/R; float r=length(v); float in_=smoothstep(1.004,.99,r);
+  for(int i=2;i>=0;i--){ float n=float(i), t=uTravel*(.35+.1*n)+n*2.6+uPick; vec2 c=i==0?vec2(.03*sin(t),.02*cos(t)):vec2(cos(t)*.62*wide(),sin(t*.8)*.27/snug());
+    float R=snug()*(i==0?.37:.13+.03*n)*1.+snug()*((i==0?.05:.03)*uKick*uAmount+.015*uBass); vec2 v=(q-c)/R; float r=length(v); float in_=smoothstep(1.004,.99,r);
     o.rgb+=ramp(.7)*exp(-max(r-1.,0.)*7.)*(.16+.4*uKick*uAmount)*(1.-in_); if(r<1.01){ float z=sqrt(max(0.,1.-r*r)); vec2 lens=v*mix(.36,.62,pow(r,4.))*(i==0?1.:-1.2);
       vec2 at=lens/asp()*1.25+(i==0?uFace*.6+.2:vec2(.5)); float e=.05*pow(r,5.); vec3 g=vec3(meAgo(mirrorUv(at-v*e),n*.25).r,meAgo(mirrorUv(at),n*.25).g,meAgo(mirrorUv(at+v*e),n*.25).b);
       float fres=pow(1.-z,2.6); g=g*(1.-.55*fres)+ramp(.45+.5*(v.y*.5+.5))*fres*.8; g+=pow(max(dot(vec3(v,z),normalize(vec3(-.5,.65,.6))),0.),60.)*.8; over(o,g,in_,.9); } }
@@ -135,7 +135,7 @@ vec4 scene(vec2 p){
     name: 'Columns', person: false, energy: 'fast',
     code: `
 vec4 scene(vec2 p){
-  float n=float(3+int(uPick)%3), id=floor(p.x*n), f=fract(p.x*n)-.5; float r=h2(vec2(id,uPick+floor(float(uBeat)/4.)));
+  float n=max(2.,floor(float(3+int(uPick)%3)*wide()+.5)), id=floor(p.x*n), f=fract(p.x*n)-.5; float r=h2(vec2(id,uPick+floor(float(uBeat)/4.)));
   float slide=.05*sin(uTravel*.7+id*2.1)+.12*uKick*uAmount*(mod(id,2.)*2.-1.); vec2 h=vec2(.5/n*asp().x-.008,.47); float d=roundBox(vec2(f/n*asp().x,p.y-.5-slide*.35),h,.05);
   float z=mix(.4,.8,r); vec2 at=vec2(f/n*asp().x*z,(p.y-.5)*z)/asp()+uFace+vec2((r-.5)*.3,slide-.05); at.x+=f*f*f*.12;
   vec3 c=meAgo(mirrorUv(at),r*.6).rgb; if(uHasCrowd>.5&&r>.6) c=crowd(at); else if(r<.35) c=ramp(smoothstep(.05,.9,luma(c)));
@@ -148,7 +148,7 @@ vec4 scene(vec2 p){
     name: 'Sun', person: true, energy: 'any',
     code: `
 vec4 scene(vec2 p){
-  float g=h2(p*uRes+fract(uTime)*37.)-.5; vec2 q=(p-vec2(.5,.53))*asp(); float R=.34+.05*uKick*uAmount+.02*uBass, r=length(q);
+  float g=h2(p*uRes+fract(uTime)*37.)-.5; vec2 q=(p-vec2(.5,.53))*asp(); float R=snug()*(.34+.05*uKick*uAmount+.02*uBass), r=length(q);
   vec3 back=uHasCrowd>.5?crowd(p)*.3:ramp((1.-p.y)*.36+g*.07); vec4 o=vec4(back,0.); float low=smoothstep(-R,R,q.y);
   o.rgb+=ramp(.6)*exp(-max(r-R,0.)*5.5)*(.32+.5*uKick*uAmount); over(o,ramp(.4+.62*low+g*.12),smoothstep(R+.002,R-.002,r)*smoothstep(-.1,.75,low+.25+g*.35),.35);
   vec2 s=stand(p,0.,1.1+.06*uKick*uAmount); vec4 m=me(s); float a=cut(m.a), y=smoothstep(.04,.9,luma(m.rgb)); over(o,mix(m.rgb,ramp(y*.9),.55),a,1.); return o;

@@ -61,6 +61,18 @@ export class Clips {
     }
   }
 
+  /**
+   * Browsers pause videos that belong to a covered window. While the second screen
+   * is on, they live there, so the controls can disappear behind other software.
+   */
+  moveTo(doc: Document) {
+    for (const { picture } of this.list) {
+      if (!picture || picture.video.ownerDocument === doc) continue
+      doc.adoptNode(picture.video)
+      picture.video.load()
+    }
+  }
+
   private async open(id: number, name: string, file: Blob) {
     const video = document.createElement('video')
     video.muted = video.loop = video.playsInline = true

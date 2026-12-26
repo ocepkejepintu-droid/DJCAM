@@ -66,6 +66,8 @@ export class Renderer {
   private maskTex!: WebGLTexture
   private empty!: WebGLTexture
   private face = { x: 0.5, y: 0.6 }
+  /** Which part of the camera to keep when the wall is another shape. */
+  private aim = { x: 0.5, y: 0.5 }
   private travel = 0
   private source!: Pair
   private small!: Pair
@@ -136,21 +138,25 @@ export class Renderer {
     t.time = t.held
     if (!isMain) return
     const { gl } = this
-    const fit = this.fit(t, camera.flip)
+    if (mask && mask.person.area > 0.02) {
+      this.aim.x += (mask.person.faceX - this.aim.x) * 0.04
+      this.aim.y += (0.86 - mask.person.faceY - this.aim.y) * 0.04
+    }
+    const [sx, sy, cx, cy] = this.fit(t, camera.flip, mask ? this.aim : undefined)
     if (mask) {
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, this.maskTex)
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, mask.width, mask.height, 0, gl.RED, gl.UNSIGNED_BYTE, mask.data)
       if (mask.person.area > 0.02) {
-        const x = (mask.person.faceX - 0.5) / fit[0] + 0.5
-        const y = (0.5 - mask.person.faceY) / fit[1] + 0.5
+        const x = (mask.person.faceX - cx) / sx + 0.5
+        const y = (1 - mask.person.faceY - cy) / sy + 0.5
         this.face.x += (x - this.face.x) * 0.25
         this.face.y += (y - this.face.y) * 0.25
       }
     }
     this.nextFrame((to) => this.pass('ingest', to, null, { uCam: t.tex, uMask: this.maskTex },
-      { uCamFit: fit, uCamGain: camera.gain, uHasMask: mask ? 1 : 0 }))
+      { uCamFit: [sx, sy], uCamAt: [cx, cy], uCamGain: camera.gain, uHasMask: mask ? 1 : 0 }))
   }
 
   /** Draws the newest frame, then keeps a smaller copy of it for the past. */
@@ -199,7 +205,7 @@ export class Renderer {
     const world = {
       uHead: this.head, uFilled: this.filled, uAgo: r.ago, uTravel: this.travel,
       uHasCrowd: crowdTex && crowdTex.time >= 0 ? 1 : 0, uCrowdGain: crowd?.gain ?? 1,
-      uCrowdFit: crowdTex ? this.fit(crowdTex, crowd?.flip ?? false) : [1, 1] as [number, number],
+      uCrowdFit: (crowdTex ? this.fit(crowdTex, crowd?.flip ?? false).slice(0, 2) : [1, 1]) as [number, number],
       uFace: (v.clip ? [0.5, 0.5] : [this.face.x, this.face.y]) as [number, number],
     }
     const views = { uLive: this.live.tex, uPast: this.history.tex, uCrowd: crowdTex?.tex ?? this.empty }
@@ -277,11 +283,16 @@ export class Renderer {
     })
   }
 
-  private fit(t: { w: number; h: number }, flip: boolean): [number, number] {
+  /** How much of a camera to show, and around which point: width, height, x, y. */
+  private fit(t: { w: number; h: number }, flip: boolean, aim = { x: 0.5, y: 0.5 }): [number, number, number, number] {
     const want = this.width / this.height
     const have = t.w / t.h || want
-    const x = have > want ? want / have : 1
-    return [flip ? -x : x, have > want ? 1 : have / want]
+    let x = have > want ? want / have : 1
+    let y = have > want ? 1 : have / want
+    // Very wide walls: rather mirror the sides than cut off heads.
+    if (y < 0.6) { x = 0.6 / y; y = 0.6 }
+    const keep = (size: number, at: number) => (size >= 1 ? 0.5 : Math.min(1 - size / 2, Math.max(size / 2, at)))
+    return [flip ? -x : x, y, keep(x, aim.x), keep(y, aim.y)]
   }
 
   private pass(
@@ -380,7 +391,8 @@ export class Renderer {
     this.maskTex = this.texture(gl.LINEAR)
     this.empty = this.texture(gl.LINEAR)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]))
-    this.history = this.makeHistory(Math.round((Math.min(360, h) * w) / h / 2) * 2, Math.min(360, h))
+    const small = Math.min(1, Math.sqrt((640 * 360) / (w * h)))
+    this.history = this.makeHistory(Math.max(2, Math.round(w * small)), Math.max(2, Math.round(h * small)))
     this.head = this.filled = 0
     this.small = pair(() => this.target(160, 90, gl.RGBA8, gl.LINEAR))
     this.flow = pair(() => this.target(160, 90, gl.RGBA16F, gl.LINEAR))

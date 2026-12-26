@@ -28,7 +28,7 @@
             <button id="drop">Drop <kbd>D</kbd></button>
             <button id="hit">Hit <kbd>Space</kbd></button>
             <button id="blackout" aria-pressed="false">Blackout <kbd>B</kbd></button>
-            <button id="fullscreen" class="primary">Fullscreen <kbd>F</kbd></button>
+            <button id="fullscreen">Fullscreen <kbd>F</kbd></button>
           </div>
         </div>
         <p id="message" class="message" role="status"></p>
@@ -43,6 +43,38 @@
       </section>
 
       <aside class="right">
+        <section aria-labelledby="h-out">
+          <header><h2 id="h-out">Second screen</h2><span id="out-state" class="tag">Off</span></header>
+          <div class="field"><label for="out-kind">Showing on</label>
+            <select id="out-kind"><option value="screen">Projector or TV</option><option value="led">LED wall</option></select></div>
+          <div id="led" class="led" hidden>
+            <div class="row two">
+              <div class="field"><label for="led-w">Wall width, pixels</label><input id="led-w" type="number" min="16" max="16384" /></div>
+              <div class="field"><label for="led-h">Wall height, pixels</label><input id="led-h" type="number" min="16" max="16384" /></div>
+            </div>
+            <details>
+              <summary>Work it out from metres</summary>
+              <div class="row two">
+                <div class="field"><label for="wall-w">Width, m</label><input id="wall-w" type="number" min="0.5" step="0.5" value="6" /></div>
+                <div class="field"><label for="wall-h">Height, m</label><input id="wall-h" type="number" min="0.5" step="0.5" value="3" /></div>
+                <div class="field"><label for="wall-panel">Panel</label><select id="wall-panel"></select></div>
+              </div>
+              <button id="wall-use">Use this size</button>
+            </details>
+            <div class="field"><label for="led-fit">What the LED processor does</label>
+              <select id="led-fit"><option value="exact">Takes the pixels as they are</option><option value="stretch">Scales the full screen to the wall</option></select></div>
+            <div id="led-at" class="row two">
+              <div class="field"><label for="led-x">Start from left</label><input id="led-x" type="number" min="0" max="16384" /></div>
+              <div class="field"><label for="led-y">Start from top</label><input id="led-y" type="number" min="0" max="16384" /></div>
+            </div>
+            <p id="led-problem" class="problem" role="status"></p>
+          </div>
+          <div id="out-screen-field" class="field" hidden><label for="out-screen">Which screen</label><select id="out-screen"></select></div>
+          <div class="field slider"><label for="out-bright">Brightness</label><input id="out-bright" type="range" min="0.1" max="1" step="0.01" /></div>
+          <button id="send" class="primary">Send to second screen</button>
+          <div class="row two"><button id="test-picture" aria-pressed="false">Test picture</button><button id="send-window">Open in a window</button></div>
+        </section>
+
         <section aria-labelledby="h-sound">
           <header><h2 id="h-sound">Sound</h2><span id="section" class="tag">Off</span></header>
           <div class="field">

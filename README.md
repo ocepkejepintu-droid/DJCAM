@@ -14,7 +14,26 @@ npm install
 npm start
 ```
 
-Click **Turn on camera and sound**, then drag the window to the projector or TV and press **F**. After the install it needs no internet, and video and sound never leave the computer.
+Click **Turn on camera and sound**, then send the picture to the [second screen](#second-screen). After the install it needs no internet, and video and sound never leave the computer.
+
+## Second screen
+
+The audience sees only the picture. The controls stay on the laptop, and you can cover them with your DJ software.
+
+1. Plug in the projector, TV or LED processor. Set the computer to **Extend**, not Duplicate: Windows key + P on Windows, Displays in System Settings on a Mac.
+2. Press **Send to second screen** (O) and allow the browser to see your screens.
+3. Click once more to fill the screen. Browsers require that second click.
+
+**Open in a window** gives a plain window named "DJCAM output" to capture in OBS.
+
+### LED walls
+
+Choose **LED wall** and ask the LED operator two things:
+
+1. **How many pixels is the wall?** Type the width and height. If nobody knows, **Work it out from metres** does it from the size and panel type.
+2. **Does the processor take the pixels as they are, or scale the full screen?** If it takes them as they are, also ask where the wall starts. That is usually left 0, top 0.
+
+Then press **Test picture**. The setup is right when the thin red line shows on all four sides and the circle is round. LED is much brighter than a projector, so turn **Brightness** down if the DJ or the crowd is squinting.
 
 ## Getting good sound
 
@@ -56,7 +75,8 @@ The sound panel shows every kick, snare and hi-hat as it is heard. If hits are m
 | Up, down | Intensity |
 | M | Mirror echo |
 | B | Blackout |
-| F | Fullscreen |
+| O | Send to second screen |
+| F | Fullscreen on this screen |
 
 ## Flashing
 
@@ -67,6 +87,7 @@ The sound panel shows every kick, snare and hi-hat as it is heard. If hits are m
 - `src/audio/analyzer.ts` finds the hits and the drop. It runs on the audio thread.
 - `src/video/reactor.ts` turns hits into movement, and `src/video/shaders.ts` draws it.
 - `src/video/scenes.ts` holds the scenes and `src/video/loops.ts` the built-in clips.
+- `src/output.ts` runs the second screen and the LED sizes.
 - `src/video/director.ts` decides when to cut and to what.
 - `src/video/person.worker.ts` finds the person to cut out. The model is Google's MediaPipe Selfie Segmentation, Apache 2.0.
 

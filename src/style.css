@@ -31,8 +31,9 @@ kbd { font: inherit; font-size: 12px; color: var(--dim); margin-left: 4px; }
 .two > * { flex: 1 1 0; min-width: 0; }
 
 .left { min-width: 0; position: sticky; top: 16px; }
-.stage { position: relative; aspect-ratio: 16 / 9; max-height: calc(100vh - 440px); margin: 0 auto; background: #000; border-radius: var(--round); overflow: hidden; box-shadow: 0 30px 80px -30px #000; }
-.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.stage { position: relative; aspect-ratio: var(--shape, 16 / 9); max-height: calc(100vh - 440px); margin: 0 auto; background: #000; border-radius: var(--round); overflow: hidden; box-shadow: 0 30px 80px -30px #000; }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: contain; }
+.stage .test { z-index: 1; }
 .stage:fullscreen { max-height: none; aspect-ratio: auto; border-radius: 0; }
 .stage:fullscreen.idle { cursor: none; }
 .stage:has(.welcome:not([hidden])) { max-height: calc(100vh - 300px); }
@@ -102,6 +103,16 @@ input[type='color']::-webkit-color-swatch { border: 0; border-radius: 99px; }
 .variants { display: flex; gap: 6px; }
 .variants button { flex: 1; min-height: 34px; padding: 0 4px; font-size: 13px; }
 .looks [aria-pressed='true'] kbd { color: #0009; }
+.led { display: grid; gap: 14px; }
+.led details > * + * { margin-top: 10px; }
+.led summary { cursor: pointer; font-size: 13px; color: var(--dim); }
+.led summary:hover { color: var(--ink); }
+.led details button { width: 100%; }
+input[type='number'] { width: 100%; min-width: 0; height: 40px; padding: 0 16px; background: var(--raise); border: 0; border-radius: 99px; font-variant-numeric: tabular-nums; }
+.problem:empty { display: none; }
+#test-picture[aria-pressed='true'] { background: #fff; color: #0b0b0d; font-weight: 600; }
+.tag.live { color: var(--ink); }
+.tag.live::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 9px; background: #ff3b30; box-shadow: 0 0 12px #ff3b30; }
 .toggles { display: grid; }
 .switch, .switch:hover { display: flex; align-items: center; gap: 4px; background: none; padding: 0; min-height: 36px; text-align: left; border-radius: 8px; }
 .switch::after { content: ''; margin-left: 10px; width: 40px; height: 24px; flex: none; border-radius: 12px; background: radial-gradient(circle at 12px 50%, #fff 8.5px, transparent 9px) #ffffff24; transition: background .18s; }
