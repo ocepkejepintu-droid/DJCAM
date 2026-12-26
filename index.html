@@ -5,15 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <title>DJCAM</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill='%23ffb000' d='M1 3h9v3H1zM5 7h10v3H5zM2 11h8v3H2z'/></svg>" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill='%23ff6a2b' d='M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 4a3 3 0 1 1 0 6 3 3 0 0 1 0-6z'/></svg>" />
   </head>
   <body>
+    <canvas id="ambient" class="ambient" width="48" height="27" aria-hidden="true"></canvas>
     <main id="app">
       <section class="left">
         <div id="stage" class="stage">
           <div id="welcome" class="welcome">
             <h1>DJCAM</h1>
-            <p>Your camera, torn apart by the music.</p>
+            <p>Your camera, turned into light by the music.</p>
             <div class="row">
               <button id="start" class="primary">Turn on camera and sound</button>
               <button id="demo">Use the test beat</button>
@@ -70,7 +71,7 @@
         <section aria-labelledby="h-more">
           <header><h2 id="h-more">Picture</h2><span id="speed" class="tag"></span></header>
           <div class="toggles">
-            <button id="tunnel" class="switch" aria-pressed="false">Mirror tunnel <kbd>M</kbd></button>
+            <button id="tunnel" class="switch" aria-pressed="false">Mirror echo <kbd>M</kbd></button>
             <button id="autocut" class="switch" aria-pressed="false">Cut between cameras and clips <kbd>X</kbd></button>
             <button id="autocolor" class="switch" aria-pressed="false">Change colours by itself</button>
             <button id="safe" class="switch" aria-pressed="false">Limit flashing</button>

@@ -1,5 +1,5 @@
 /**
- * Scenes decide what is on screen; looks decide how it is rendered.
+ * Scenes decide what is on screen; looks decide what it is made of.
  * Each one is a small shader with the live cut-out and two seconds of the past.
  */
 
@@ -17,167 +17,141 @@ export const HISTORY = 48
 /** Shared by every scene. Alpha marks what stays sharp on top of the look. */
 export const SCENE_HEAD = `
 precision highp sampler2DArray;
-uniform sampler2D uLive,uCrowd,uStickers; uniform sampler2DArray uPast;
-uniform float uHead,uFilled,uAgo,uAge,uPick,uHasCrowd,uTravel; uniform vec2 uCrowdFit,uFace; uniform float uCrowdGain;
-uniform int uBeat,uMove; uniform vec3 uSecond;
+uniform sampler2D uLive,uCrowd; uniform sampler2DArray uPast;
+uniform float uHead,uFilled,uAgo,uHasCrowd,uTravel; uniform vec2 uCrowdFit,uFace; uniform float uCrowdGain;
 const float N=${HISTORY}.;
 float inside(vec2 p){ vec2 s=step(vec2(0.),p)*step(p,vec2(1.)); return s.x*s.y; }
-vec4 past(vec2 p,float seconds){ float back=clamp(seconds*30.,0.,max(uFilled-1.,0.));
-  vec4 c=texture(uPast,vec3(clamp(p,0.,1.),mod(uHead-floor(back)+N,N))); c.a*=inside(p); return c; }
+vec4 layer(vec2 p,float back){ return texture(uPast,vec3(clamp(p,0.,1.),mod(uHead-back+N,N))); }
+vec4 past(vec2 p,float seconds){ float b=clamp(seconds*30.,0.,max(uFilled-2.,0.)), i=floor(b);
+  vec4 c=mix(layer(p,i),layer(p,i+1.),b-i); c.a*=inside(p); return c; }
 vec4 me(vec2 p){ if(uAgo>.02) return past(p,uAgo); vec4 c=texture(uLive,clamp(p,0.,1.)); c.a*=inside(p); return c; }
 vec4 meAgo(vec2 p,float s){ return s+uAgo<.02?me(p):past(p,s+uAgo); }
-vec3 crowd(vec2 p){ vec2 q=(mirrorUv(p)-.5)*uCrowdFit+.5; vec3 c=texture(uCrowd,q).rgb*uCrowdGain; return clamp((c-.5)*1.12+.5,0.,1.); }
+vec3 crowd(vec2 p){ vec2 q=(mirrorUv(p)-.5)*uCrowdFit+.5; vec3 c=texture(uCrowd,q).rgb*uCrowdGain; return clamp((c-.5)*1.08+.5,0.,1.); }
 vec3 room(vec2 p){ return me(mirrorUv(p)).rgb; }
-float cut(float a){ return smoothstep(.35,.65,a); }
-vec2 spin(vec2 p,float a){ return mat2(cos(a),-sin(a),sin(a),cos(a))*p; }
-vec2 asp(){ return vec2(uRes.x/uRes.y,1.); }
+float cut(float a){ return smoothstep(.3,.72,a); }
 /** Scale and move a cut-out while its feet stay on the bottom edge. */
 vec2 stand(vec2 p,float x,float size){ return vec2((p.x-.5-x)/size+.5,p.y/size); }
-float edge(vec2 p,float s,float r){ float m=0.; for(int i=0;i<8;i++){ float a=float(i)*.7854;
-  m=max(m,meAgo(p+vec2(cos(a),sin(a))*r/asp(),s).a); } return cut(m); }
 void over(inout vec4 o,vec3 c,float a,float keep){ o.rgb=mix(o.rgb,c,a); o.a=mix(o.a,keep,a); }
+vec3 stage(vec2 p){ return uHasCrowd>.5?crowd(p):mesh(p,uTravel+uPick); }
+/** Light around the performer. The scattered samples are what makes it grainy. */
+vec2 halo(vec2 p,float r){ float s=0., n=0., near=0., w=0., j=h2(p*uRes+fract(uTime)*43.), at=floor(min(uAgo*30.,max(uFilled-1.,0.)));
+  for(int i=0;i<9;i++){ float k=(float(i)+j)/9., a=float(i)*2.4+j*6.28; vec2 q=p+vec2(cos(a),sin(a))*sqrt(k)*r/asp(); float m=layer(q,at).a*inside(q); s+=m; if(i<3){ near+=m; } } return vec2(s/9.,near/3.); }
 /** What the kick does to the whole picture. Changes from scene to scene. */
 vec2 moved(vec2 p){ float k=uKick*uAmount; float side=h1(uKickSeed)>.5?1.:-1.; vec2 q=p-.5;
-  if(uMove==0) q*=1.-.17*k;
-  else if(uMove==1) q.x+=side*.2*k*k;
-  else if(uMove==2){ q.y-=.13*k*k; q*=1.-.06*k; }
-  else if(uMove==3) q=spin(q*asp(),side*.2*k)/asp()*(1.-.12*k);
-  else if(uMove==4) q*=vec2(1.-.24*k,1.+.1*k);
-  else q=(q-(uFace-.5))*(1.-.32*k)+(uFace-.5);
+  if(uMove==0) q*=1.-.27*k; else if(uMove==1){ q.x+=side*.17*k*k; q*=1.-.12*k; } else if(uMove==2){ q.y-=.12*k*k; q*=1.-.16*k; }
+  else q=(q-(uFace-.5))*(1.-.34*k)+(uFace-.5);
   return q+.5; }
 `
 
 export const SCENES: Scene[] = [
   {
     name: 'Full camera', person: false, energy: 'any',
-    code: `vec4 scene(vec2 p){ return vec4(room(p),0.); }`,
+    code: `vec4 scene(vec2 p){ p=(p-.5)*(.94+.05*sin(uTravel*.3))+.5; return vec4(room(p),0.); }`,
   },
   {
-    name: 'Cut-out', person: true, energy: 'any',
+    // The performer lit from behind by a grainy glow
+    name: 'Halo', person: true, energy: 'any',
     code: `
 vec4 scene(vec2 p){
-  int spot=(uBeat/4+int(uPick))%3; float x=spot==0?0.:spot==1?-.17:.17;
-  vec2 b=(p-.5)*(.8-.12*uBass)+.5; b.x+=uTravel*.05;
-  vec3 back=uHasCrowd>.5?crowd(b)*.8:past(mirrorUv(b),.5).rgb*mix(uSecond*1.6+.1,uAccent,.35)*1.1;
-  vec4 o=vec4(back,0.); float size=1.08+.12*uKick*uAmount; vec2 q=stand(p,x,size);
-  vec2 s=stand(p,x+.03+.07*uSnare*uAmount,size); over(o,uAccent,cut(me(s).a),.8);
-  over(o,vec3(.97),edge(q,0.,.009+.012*uKick),1.);
-  vec4 m=me(q); over(o,m.rgb,cut(m.a),1.); return o;
+  vec2 q=stand(p,0.,1.06+.1*uKick*uAmount); vec4 m=me(q); float a=cut(m.a); if(a>.99) return vec4(m.rgb,1.);
+  vec3 back=stage((p-.5)*(.9-.1*uBass)+.5)*(uHasCrowd>.5?.42:.75); vec2 hh=halo(q,.24+.26*uKick*uAmount+.08*uBass); float h=hh.x, near=hh.y; vec4 o=vec4(back,0.);
+  o.rgb+=ramp(.35+.62*h)*h*(.85+1.3*uKick*uAmount)+uInk[3]*near*near*.3;
+  over(o,m.rgb,a,1.); return o;
 }`,
   },
   {
-    name: 'Crew', person: true, energy: 'any',
+    // A huge soft close-up behind the sharp performer
+    name: 'Double', person: true, energy: 'slow',
     code: `
 vec4 scene(vec2 p){
-  vec3 back=uHasCrowd>.5?crowd(p)*.45:mix(uSecond*.5,uSecond*1.1,p.y);
-  vec4 o=vec4(back,0.); float gap=.13+.09*uKick*uAmount+.03*uBass; int each=2+(uBeat/8)%3;
-  for(int i=4;i>=1;i--){ if(i>each) continue; float n=float(i);
-    for(int s=-1;s<=1;s+=2){ float late=n*.13+(s>0?.06:0.);
-      vec2 q=stand(p,float(s)*n*gap,1.-n*.11); vec4 c=meAgo(q,late); float a=cut(c.a);
-      vec3 ink=mix(uSecond,(i+uBeat)%2==0?uAccent:vec3(.95),smoothstep(.15,.7,luma(c.rgb)));
-      over(o,mix(c.rgb,ink,.8),a,.55); } }
-  vec4 m=me(stand(p,0.,1.05+.08*uKick*uAmount)); over(o,m.rgb,cut(m.a),1.); return o;
+  float side=int(uPick)%2==0?1.:-1.; vec2 b=(p-.5)*(.42-.05*uKick*uAmount)+uFace+vec2(side*.1+.03*sin(uTravel*.4),0.); vec3 s=vec3(0.);
+  float j=h2(p*uRes+fract(uTime)*19.); for(int i=0;i<8;i++){ float a=float(i)*2.4+j*6.28; s+=meAgo(mirrorUv(b+vec2(cos(a),sin(a))*sqrt((float(i)+j)/8.)*.012),.3).rgb; } s/=8.;
+  vec4 o=vec4(ramp(smoothstep(.05,.9,luma(s))*.86)*.85,0.); vec2 q=stand(p,side*.17,.84+.06*uKick*uAmount);
+  o.rgb*=1.-.6*halo(q+vec2(.02*side,.02),.1).x; vec4 m=me(q); over(o,m.rgb,cut(m.a),1.); return o;
 }`,
   },
   {
-    name: 'Stickers', person: true, energy: 'fast',
+    // Rounded tiles, each a different moment and framing
+    name: 'Bento', person: false, energy: 'fast',
     code: `
 vec4 scene(vec2 p){
-  vec3 back=uHasCrowd>.5?crowd(p)*.5:uSecond*(.7+.3*step(.5,fract((p.x*asp().x+p.y)*9.+uTravel)));
-  vec4 o=vec4(back,0.); vec4 s=texture(uStickers,p); over(o,s.rgb,s.a,.75);
-  vec2 q=stand(p,0.,.92+.12*uKick*uAmount); over(o,vec3(.98),edge(q,0.,.012),1.);
-  vec4 m=me(q); over(o,m.rgb,cut(m.a),1.); return o;
+  float id=floor(float(uBeat)/4.)+uPick; vec2 q=p*asp(); float W=asp().x, gap=.012; float a=mix(.26,.44,h1(id+1.)), b=mix(.28,.4,h1(id+2.)); float x=p.x, col, x0, x1;
+  if(x<a){ col=0.; x0=0.; x1=a; } else if(x<a+b){ col=1.; x0=a; x1=a+b; } else { col=2.; x0=a+b; x1=1.; }
+  float cutY=mix(.32,.68,h1(id+col*3.+4.)); bool two=h1(id+col*5.+6.)>.3; float y0=0.,y1=1.; if(two){ if(p.y<cutY) y1=cutY; else y0=cutY; }
+  vec2 c=vec2(x0+x1,y0+y1)*.5, half_=vec2(x1-x0,y1-y0)*.5; float key=h2(vec2(col+id*3.,y0*7.+1.)); float d=roundBox((p-c)*asp(),half_*asp()-gap,.035);
+  float zoom=mix(.34,.95,key)*(1.-.14*uKick*uAmount*h1(key+uKickSeed)); float big=max(half_.x,half_.y)*2.; vec2 at=(p-c)/big*zoom+mix(uFace,vec2(.5),smoothstep(.5,.95,zoom));
+  vec3 v=meAgo(mirrorUv(at),floor(key*6.)*.16).rgb; if(uHasCrowd>.5&&key>.62) v=crowd(at); else if(key<.2) v=mesh(p*1.3+key*9.,uTravel+4.);
+  else if(key<.42) v=ramp(smoothstep(.05,.9,luma(v)));
+  float in_=smoothstep(.002,-.002,d); v+=uInk[3]*smoothstep(.008,0.,abs(d+.003))*.35*(.3+.7*p.y);
+  return vec4(mix(uInk[0]*.35,v,in_),in_*.9);
 }`,
   },
   {
-    name: 'Screens', person: false, energy: 'fast',
+    // Every movement leaves a fan of itself behind
+    name: 'Trails', person: true, energy: 'any',
     code: `
 vec4 scene(vec2 p){
-  int k=(uBeat/2+int(uPick))%4; float n=k==0?2.:k==1?3.:k==2?4.:3.; vec2 g=p*n, id=floor(g), f=fract(g);
-  float big=step(.8,h2(floor(id/2.)+uPick+float(uBeat/4))); if(big>.5&&n>2.){ g=p*n/2.; id=floor(g)+40.; f=fract(g); }
-  float r=h2(id+float(uBeat/2)*1.7), z=mix(1.,.38,h2(id+5.+uPick)); 
-  vec2 q=(f-.5)*z+mix(vec2(.5),uFace,1.-smoothstep(.4,1.,z)); 
-  vec4 c=meAgo(mirrorUv(q),floor(r*7.)*.17); vec3 x=c.rgb;
-  if(uHasCrowd>.5&&h2(id+9.+float(uBeat/2))>.6) x=crowd(q);
-  float ink=h2(id+uSnareSeed); if(ink>.72) x=mix(uSecond,uAccent,smoothstep(.2,.65,luma(x)));
-  else if(ink<.12) x=1.-x;
-  vec2 b=smoothstep(vec2(0.),vec2(.012*n)/asp(),f)*smoothstep(vec2(0.),vec2(.012*n)/asp(),1.-f);
-  return vec4(x*b.x*b.y,step(.5,h2(id+3.+uPick))*.8);
+  vec4 o=vec4(stage(p)*(uHasCrowd>.5?.3:.32),0.); float dir=int(uPick)%2==0?1.:-1., gap=.034+.035*uKick*uAmount+.012*uBass;
+  for(int i=11;i>=1;i--){ float n=float(i); vec2 q=stand(p,dir*(n*gap-.12),1.04-.012*n); vec4 c=layer(q,min(floor((n*.075+uAgo)*30.),max(uFilled-1.,0.))); c.a*=inside(q); float a=cut(c.a), y=luma(c.rgb);
+    o.rgb=mix(o.rgb,ramp(1.-n/12.5+(y-.5)*.45),a*.62*(1.-n/15.)); }
+  vec4 m=me(stand(p,-dir*.12,1.05+.05*uKick*uAmount)); over(o,m.rgb,cut(m.a),1.); return o;
 }`,
   },
   {
-    name: 'Time smear', person: false, energy: 'slow',
+    // Different parts of the picture live at different times
+    name: 'Time melt', person: false, energy: 'slow',
     code: `
 vec4 scene(vec2 p){
-  int k=int(uPick)%4; float d=k==0?p.y:k==1?abs(p.x-uFace.x)*1.6:k==2?length((p-uFace)*asp())*1.1:noise(p*3.+uTravel*.3);
-  float late=d*(.7+.7*uBass)+.25*uSnare*uAmount*step(.5,fract(p.y*8.));
-  float w=.012*uKick*uAmount; vec2 q=mirrorUv(p);
-  vec3 c=vec3(meAgo(q,late).r,meAgo(q,late+.05+w).g,meAgo(q,late+.1+w*3.).b); return vec4(c,.35);
+  int k=int(uPick)%4; float d=k==0?p.y:k==1?abs(p.x-uFace.x)*1.6:k==2?length((p-uFace)*asp())*1.1:noise(p*2.5+uTravel*.3);
+  float late=d*(.75+.6*uBass)+.12*uSnare*uAmount*(.5+.5*sin(p.y*12.)); vec4 c=meAgo(mirrorUv(p),late);
+  return vec4(mix(c.rgb,ramp(luma(c.rgb)),clamp(d*.75,0.,.8)),.35);
 }`,
   },
   {
-    name: 'Endless', person: true, energy: 'slow',
+    // The room seen through heavy glass spheres
+    name: 'Orb', person: false, energy: 'any',
     code: `
 vec4 scene(vec2 p){
-  vec4 o=vec4(uHasCrowd>.5?crowd(p)*.3:uSecond*.45,0.); float t=uTravel*.55, f=fract(t); vec2 c=vec2(uFace.x*.5+.25,.42);
-  for(int i=8;i>=0;i--){ float d=float(i)-f; float size=2.6*pow(.66,d); if(size>2.6||size<.06) continue;
-    vec2 q=spin((p-c)*asp(),sin(t*.7)*.12*d)/asp()/size+vec2(uFace.x,uFace.y-.12);
-    vec4 m=meAgo(q,max(0.,d)*.11); float a=cut(m.a)*smoothstep(2.6,1.7,size); float id=float(i)+floor(t);
-    vec3 ink=mod(id,3.)<1.?mix(uSecond,uAccent,smoothstep(.1,.6,luma(m.rgb))):m.rgb;
-    over(o,vec3(.96),edge(q,max(0.,d)*.11,.008)*smoothstep(2.,1.2,size),.8); over(o,ink*mix(1.,.55,d/9.),a,.8); }
+  vec3 b=uHasCrowd>.5?crowd(p)*.35:mesh(p,uTravel+uPick)*.6; vec4 o=vec4(b,0.); vec2 q=(p-.5)*asp();
+  for(int i=2;i>=0;i--){ float n=float(i), t=uTravel*(.35+.1*n)+n*2.6+uPick; vec2 c=i==0?vec2(.03*sin(t),.02*cos(t)):vec2(cos(t)*.62,sin(t*.8)*.27);
+    float R=(i==0?.37:.13+.03*n)+(i==0?.05:.03)*uKick*uAmount+.015*uBass; vec2 v=(q-c)/R; float r=length(v); float in_=smoothstep(1.004,.99,r);
+    o.rgb+=ramp(.7)*exp(-max(r-1.,0.)*7.)*(.16+.4*uKick*uAmount)*(1.-in_); if(r<1.01){ float z=sqrt(max(0.,1.-r*r)); vec2 lens=v*mix(.36,.62,pow(r,4.))*(i==0?1.:-1.2);
+      vec2 at=lens/asp()*1.25+(i==0?uFace*.6+.2:vec2(.5)); float e=.05*pow(r,5.); vec3 g=vec3(meAgo(mirrorUv(at-v*e),n*.25).r,meAgo(mirrorUv(at),n*.25).g,meAgo(mirrorUv(at+v*e),n*.25).b);
+      float fres=pow(1.-z,2.6); g=g*(1.-.55*fres)+ramp(.45+.5*(v.y*.5+.5))*fres*.8; g+=pow(max(dot(vec3(v,z),normalize(vec3(-.5,.65,.6))),0.),60.)*.8; over(o,g,in_,.9); } }
   return o;
 }`,
   },
   {
-    name: 'Kaleidoscope', person: false, energy: 'any',
+    // One clean mirror line, slowly breathing
+    name: 'Fold', person: false, energy: 'slow',
     code: `
 vec4 scene(vec2 p){
-  float n=float(3+(uBeat/4+int(uPick))%4); vec2 q=(p-.5)*asp(); float r=length(q), a=atan(q.y,q.x)+uTravel*.25;
-  float s=6.28318/n; a=abs(mod(a,s)-s*.5); r=r*(.75-.2*uKick*uAmount)+.03*sin(uTravel);
-  vec2 w=vec2(cos(a),sin(a))*r/asp()+uFace-vec2(.12,.1); vec4 c=meAgo(mirrorUv(w),r*.5);
-  return vec4(c.rgb,.45);
+  vec2 q=p; float w=.05*uBass*sin(p.y*6.+uTravel); q.x=.5-abs(p.x-.5+w*.4); float shift=uFace.x-.5+.17+.05*sin(uTravel*.4)-.07*uKick*uAmount;
+  q=vec2(q.x*.8+shift,(p.y-.5)*.88+.5); vec4 c=meAgo(mirrorUv(q),abs(p.y-.5)*.35); return vec4(c.rgb,.5);
 }`,
   },
   {
-    name: 'Strips', person: false, energy: 'fast',
+    // Tall glass columns sliding past each other
+    name: 'Columns', person: false, energy: 'fast',
     code: `
 vec4 scene(vec2 p){
-  float n=float(3+(uBeat/4+int(uPick))%4); float lean=(h1(uPick)-.5)*.7; bool flat_=int(uPick)%3==0;
-  float d=flat_?p.y+p.x*lean*.4:p.x+p.y*lean*.5; float id=floor(d*n), f=fract(d*n);
-  float r=h2(vec2(id,uSnareSeed)), z=mix(.22,.75,h2(vec2(id,uSnareSeed+4.)));
-  vec2 at=uFace+vec2(h2(vec2(id,uSnareSeed+7.))-.5,-h2(vec2(id,uSnareSeed+8.))*.8)*.42;
-  vec2 q=(p-.5)*z+at; if(flat_) q.x+=uTravel*.06*(mod(id,2.)*2.-1.); else q.y+=uTravel*.05*(mod(id,2.)*2.-1.);
-  vec3 c=meAgo(mirrorUv(q),r*.7).rgb; if(uHasCrowd>.5&&r>.68) c=crowd(q);
-  if(h2(vec2(id,uKickSeed))>.74) c=mix(uSecond,uAccent,smoothstep(.15,.6,luma(c)));
-  float w=.014*n; return vec4(c*smoothstep(0.,w,f)*smoothstep(0.,w,1.-f),mod(id,2.)*.85);
+  float n=float(3+int(uPick)%3), id=floor(p.x*n), f=fract(p.x*n)-.5; float r=h2(vec2(id,uPick+floor(float(uBeat)/4.)));
+  float slide=.05*sin(uTravel*.7+id*2.1)+.12*uKick*uAmount*(mod(id,2.)*2.-1.); vec2 h=vec2(.5/n*asp().x-.008,.47); float d=roundBox(vec2(f/n*asp().x,p.y-.5-slide*.35),h,.05);
+  float z=mix(.4,.8,r); vec2 at=vec2(f/n*asp().x*z,(p.y-.5)*z)/asp()+uFace+vec2((r-.5)*.3,slide-.05); at.x+=f*f*f*.12;
+  vec3 c=meAgo(mirrorUv(at),r*.6).rgb; if(uHasCrowd>.5&&r>.6) c=crowd(at); else if(r<.35) c=ramp(smoothstep(.05,.9,luma(c)));
+  c*=.85+.3*smoothstep(-.5,.5,f); float in_=smoothstep(.002,-.002,d); c+=uInk[3]*smoothstep(.007,0.,abs(d+.003))*.3;
+  vec3 b=mesh(p,uTravel+uPick)*.55; return vec4(mix(b,c,in_),in_*(r>.5?.9:.4));
 }`,
   },
   {
-    name: 'Poster', person: true, energy: 'any',
+    // A low sun behind the performer
+    name: 'Sun', person: true, energy: 'any',
     code: `
 vec4 scene(vec2 p){
-  bool swap_=(uBeat/4)%2==1; vec3 paper=swap_?uAccent*.85:uSecond*1.3+.04, ink=swap_?uSecond*.5:uAccent;
-  float ray=step(.5,fract(atan(p.y-.35,(p.x-.5)*asp().x)*3.8197+uTravel*.4)); vec4 o=vec4(mix(paper,paper*.72,ray),1.);
-  float size=1.2+.14*uKick*uAmount;
-  for(int i=3;i>=1;i--){ vec2 q=stand(p,float(i)*(.035+.06*uSnare*uAmount)*(swap_?-1.:1.),size); over(o,mix(ink,vec3(.96),float(i-1)*.45),cut(meAgo(q,float(i)*.05).a),1.); }
-  vec2 q=stand(p,0.,size); vec4 m=me(q); float l=luma(m.rgb);
-  vec3 c=mix(vec3(.04),vec3(.98),smoothstep(.36,.4,l+(h2(floor(p*uRes/3.))-.5)*.22));
-  if(uHasCrowd>.5&&(uBeat/8)%2==1) c=crowd(p)*1.1; over(o,c,cut(m.a),1.); return o;
+  float g=h2(p*uRes+fract(uTime)*37.)-.5; vec2 q=(p-vec2(.5,.53))*asp(); float R=.34+.05*uKick*uAmount+.02*uBass, r=length(q);
+  vec3 back=uHasCrowd>.5?crowd(p)*.3:ramp((1.-p.y)*.36+g*.07); vec4 o=vec4(back,0.); float low=smoothstep(-R,R,q.y);
+  o.rgb+=ramp(.6)*exp(-max(r-R,0.)*5.5)*(.32+.5*uKick*uAmount); over(o,ramp(.4+.62*low+g*.12),smoothstep(R+.002,R-.002,r)*smoothstep(-.1,.75,low+.25+g*.35),.35);
+  vec2 s=stand(p,0.,1.1+.06*uKick*uAmount); vec4 m=me(s); float a=cut(m.a), y=smoothstep(.04,.9,luma(m.rgb)); over(o,mix(m.rgb,ramp(y*.9),.55),a,1.); return o;
 }`,
   },
 ]
-
-/** Drops one cut-out onto the pile, like slapping a sticker on a wall. */
-export const STICK = `
-uniform sampler2D uPile; uniform float uStamp,uWipe;
-void main(){
-  vec4 pile=texture(uPile,uv)*(1.-uWipe);
-  if(uStamp>.5){
-    vec2 at=vec2(.1+.8*h1(uStamp*3.1),.15+.7*h1(uStamp*5.7)); float size=mix(.32,.75,h1(uStamp*7.3)), a=(h1(uStamp*9.1)-.5)*1.1;
-    vec2 q=spin((uv-at)*asp(),a)/asp()/size+vec2(uFace.x,uFace.y-.15);
-    float rim=edge(q,0.,.022/size*.6); vec4 m=me(q); float c=cut(m.a);
-    vec3 ink=h1(uStamp*2.3)>.5?m.rgb:mix(uSecond,h1(uStamp*4.9)>.5?uAccent:vec3(.95),smoothstep(.12,.62,luma(m.rgb)));
-    pile=mix(pile,vec4(.97,.97,.97,1.),rim); pile=mix(pile,vec4(ink,1.),c);
-  }
-  o=pile;
-}`

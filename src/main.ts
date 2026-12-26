@@ -14,12 +14,15 @@ import { SCENES } from './video/scenes'
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
 const settings = {
-  scene: 1, look: 0, variants: [0, 0, 0, 0], auto: true, autoColor: true, autoCut: true, tunnel: true, safe: true,
-  intensity: 0.65, sensitivity: 0.5, quality: 720, accent: '#ffb000',
+  version: 2, scene: 1, look: 1, variants: [0, 0, 0, 0], auto: true, autoColor: true, autoCut: true, tunnel: false, safe: true,
+  intensity: 0.65, sensitivity: 0.5, quality: 720, accent: '#ff6a2b',
   cameras: [] as ReturnType<Cameras['save']>, micId: '',
 }
 try {
-  Object.assign(settings, JSON.parse(localStorage.getItem('djcam') ?? '{}'))
+  const saved = JSON.parse(localStorage.getItem('djcam') ?? '{}')
+  // Settings from the first design: keep the gear, start with the new picture.
+  if (saved.version !== settings.version) for (const k of ['version', 'scene', 'look', 'variants', 'tunnel', 'accent']) delete saved[k]
+  Object.assign(settings, saved)
 } catch { /* damaged settings: start fresh */ }
 const save = () => localStorage.setItem('djcam', JSON.stringify(settings))
 
@@ -344,26 +347,34 @@ let behind: 'crowd' | 'nothing' | Clip = 'crowd'
 const roll = (n: number) => Math.floor(Math.random() * n)
 function setScene(i: number, byHand = true) {
   settings.scene = i
-  Object.assign(shot, { pick: roll(100), move: roll(6), beat: 0, wreck: roll(4) })
+  Object.assign(shot, { pick: roll(100), move: roll(4), beat: 0, wreck: roll(4) })
   const dice = Math.random()
   behind = dice < (crowdCamera() ? 0.45 : 0) ? 'crowd' : dice < 0.75 ? clips.list[roll(clips.list.length)] : 'nothing'
-  renderer?.startCut(true)
+  renderer?.startCut()
   if (byHand) director.touched(i)
   changed()
 }
 
-/** Two inks that sit well together: a bright one, and a deep one behind it. */
 const SCENE_OPTIONS = SCENES.map(({ energy, person }, index) => ({ index, energy, person }))
-const PALETTES: [string, string][] = [
-  ['#ffb000', '#1d1470'], ['#ff4b33', '#0b3440'], ['#2fe3c4', '#42105c'], ['#ff6fae', '#0c3a2a'],
-  ['#d3f53d', '#2a1560'], ['#8ab4ff', '#5a1420'], ['#f4efe2', '#a3001f'], ['#ff8a3c', '#0a2f6b'],
+/** Four inks each: deep, mid, hot, light. */
+type Inks = [string, string, string, string]
+const PALETTES: Inks[] = [
+  ['#0d0509', '#b3122f', '#ff6a2b', '#ffe6c9'], // ember
+  ['#030812', '#1546c9', '#7cc9ff', '#f4fbff'], // ice
+  ['#060d10', '#2a55d8', '#ff9550', '#ffeeda'], // dusk
+  ['#040b08', '#0d6b4c', '#cdf53c', '#fbffe3'], // acid
+  ['#100410', '#c51f3f', '#ff9ccd', '#fff0ea'], // rose
+  ['#07060d', '#6a1fd0', '#ff3d5a', '#ffd3bf'], // infrared
+  ['#02100f', '#0a5f86', '#43e6b8', '#f0fff5'], // sea
+  ['#080808', '#5b5a5c', '#d8d2c8', '#ffffff'], // silver
 ]
 let palette = PALETTES[0]
-function colors(): [string, string] {
+function inks(): Inks {
   if (settings.autoColor && settings.auto) return palette
-  const [r, g, b] = rgb(settings.accent)
-  const deep = [b * 0.34 + 0.04, r * 0.16 + 0.04, g * 0.34 + 0.08]
-  return [settings.accent, '#' + deep.map((x) => Math.round(Math.min(1, x) * 255).toString(16).padStart(2, '0')).join('')]
+  const c = rgb(settings.accent)
+  const hex = (x: number[]) => '#' + x.map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('')
+  // The same colour in shadow turns a little towards its neighbour, as light does.
+  return [hex(c.map((v) => v * 0.05 + 0.012)), hex([c[0] * 0.55 + c[2] * 0.12, c[1] * 0.3, c[2] * 0.6 + c[0] * 0.14]), settings.accent, hex(c.map((v) => v * 0.2 + 0.8))]
 }
 
 function toggle(key: 'auto' | 'autoColor' | 'autoCut' | 'tunnel') { settings[key] = !settings[key]; changed() }
@@ -560,9 +571,44 @@ function crowdCamera() {
   return cameras.list.find((c) => c.role === 'audience' && c.state === 'live' && c !== cameras.current)
 }
 
+/** The control panel takes its colour and its glow from the picture. */
+const ambient = $<HTMLCanvasElement>('ambient').getContext('2d')!
+let ambientAt = 0
+function glowBehind() {
+  if (document.fullscreenElement || last - ambientAt < 90) return
+  ambientAt = last
+  // Blurred while tiny, which costs nothing; stretching it does the rest.
+  ambient.filter = 'blur(4px) saturate(1.3) brightness(.5)'
+  ambient.globalAlpha = 0.16
+  ambient.drawImage(renderer!.canvas, -6, -6, 60, 39)
+}
+let tinted = ''
+function tint(c: Inks) {
+  if (tinted === c[2]) return
+  tinted = c[2]
+  document.documentElement.style.setProperty('--hot', c[2])
+  hearing.accent = c[2]
+}
+
+/** Before the show starts, the welcome screen floats on a quiet clip. */
+function idle(now: number) {
+  const dt = Math.min(0.1, (now - last) / 1000)
+  if (now - last < 30) return
+  last = now
+  renderer!.resize(960, 540)
+  const { reaction } = reactor.tick(dt, settings)
+  tint(PALETTES[0])
+  renderer!.draw(null, reaction, {
+    scene: 0, pick: 1, move: 0, beat: 0, wreck: 0, loop: 1, clip: true, look: 1, variant: 1, tunnel: false,
+    safe: true, blackout: false, intensity: 0.5, inks: PALETTES[0].map(rgb) as [Color, Color, Color, Color],
+  }, dt)
+  glowBehind()
+}
+
 function frame(now: number) {
   requestAnimationFrame(frame)
-  if (!running || !renderer) return
+  if (!renderer) return
+  if (!running) return idle(now)
   if (settings.quality === 540 && now - last < 30) return
   const dt = Math.min(0.1, (now - last) / 1000)
   last = now
@@ -594,14 +640,16 @@ function frame(now: number) {
   }
 
   fitCanvas()
-  const [accent, second] = colors()
+  const now4 = inks()
+  tint(now4)
   // Nobody to cut out: show the whole camera instead of an empty stage.
   const scene = SCENES[settings.scene].person && !canCut ? 0 : settings.scene
   renderer.draw(backdrop, reaction, {
     scene, ...shot, loop: clipOnAir?.loop ?? null, clip: clipOnAir !== null,
     look: settings.look, variant: settings.variants[settings.look], tunnel: settings.tunnel,
-    safe: settings.safe, blackout, intensity: settings.intensity, accent: rgb(accent), second: rgb(second),
+    safe: settings.safe, blackout, intensity: settings.intensity, inks: now4.map(rgb) as [Color, Color, Color, Color],
   }, dt)
+  glowBehind()
   drawSound(now)
   measure(now)
 }

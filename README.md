@@ -1,6 +1,6 @@
 # DJCAM
 
-Live visuals for DJs. It takes the camera, listens to the music, and tears the picture apart in time with it. Made for breakbeat and drum and bass.
+Live visuals for DJs. It takes the camera, listens to the music, and turns the picture into glass, glow and liquid metal in time with it. Made for breakbeat and drum and bass.
 
 ## Run it
 
@@ -31,16 +31,16 @@ The sound panel shows every kick, snare and hi-hat as it is heard. If hits are m
 - **Cameras**: up to four. Mark each one performer or audience.
 - **Clips**: eight built-in loops that move with the music. **Add your videos** adds your own; they stay in this browser.
 - **Scenes**: ten ways to build the picture, many with the performer cut out of the camera and placed in front of the crowd or a clip.
-- **Looks**: how the picture is rendered. Digital, Analog, Data and Mono.
+- **Looks**: what the picture is made of. Glass (ribbed, liquid, frosted), Glow (grainy light), Chrome (liquid metal, pearl, contour) and Film (grain and halation).
 
 | Sound | Picture |
 | --- | --- |
-| Kick | Throws the picture, a different way in each shot |
-| Snare | Slices it, splits the colours, sometimes rewinds the video |
-| Hi-hat | Fine flicker |
+| Kick | Swells the glass and the light, and throws the picture a different way in each shot |
+| Snare | Sends a ripple through the glass, sometimes rewinds the video |
+| Hi-hat | Film grain |
 | Bass | Bends and melts |
 | Build-up | Faster and faster cuts |
-| Drop | Shatters completely, on a new scene |
+| Drop | Overexposes, then shatters like thick glass, on a new scene |
 
 ## Keys
 
@@ -51,10 +51,10 @@ The sound panel shows every kick, snare and hi-hat as it is heard. If hits are m
 | N | Another scene |
 | A | Direct the show by itself |
 | X | Cut between cameras and clips. Off means only scenes and looks change |
-| Q W E R | Digital, Analog, Data, Mono. Press again for the next version |
+| Q W E R | Glass, Glow, Chrome, Film. Press again for the next version |
 | Space, D | Hit, drop |
 | Up, down | Intensity |
-| M | Mirror tunnel |
+| M | Mirror echo |
 | B | Blackout |
 | F | Fullscreen |
 

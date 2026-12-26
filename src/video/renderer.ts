@@ -6,10 +6,10 @@ import { HISTORY, SCENES } from './scenes'
 import * as S from './shaders'
 
 export const LOOKS = [
-  { name: 'Digital', variants: ['Broken blocks', 'Pixel sort', 'Low bitrate'] },
-  { name: 'Analog', variants: ['VHS', 'CRT'] },
-  { name: 'Data', variants: ['Letters', 'Heat', 'Scan lines'] },
-  { name: 'Mono', variants: ['Hard contrast', 'Dots', 'Outlines'] },
+  { name: 'Glass', variants: ['Ribbed', 'Liquid', 'Frosted'] },
+  { name: 'Glow', variants: ['Aura', 'Halation', 'Light trails'] },
+  { name: 'Chrome', variants: ['Liquid metal', 'Pearl', 'Contour'] },
+  { name: 'Film', variants: ['Noir', 'Two inks', 'Slow shutter'] },
 ] as const
 
 /** What stands behind a cut-out: a camera, a video, or a built-in loop. */
@@ -36,12 +36,13 @@ export interface View {
   blackout: boolean
   /** 0..1 */
   intensity: number
-  accent: Color
-  second: Color
+  /** Deep, mid, hot, light. */
+  inks: [Color, Color, Color, Color]
 }
 
 export type Color = [number, number, number]
 
+interface Common { r: Reaction; v: View; amount: number }
 interface Target { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number }
 interface Pair { now: Target; before: Target }
 interface Program { program: WebGLProgram; at: Map<string, WebGLUniformLocation | null> }
@@ -49,14 +50,13 @@ interface CameraTexture { tex: WebGLTexture; next: WebGLTexture; time: number; h
 
 const FULL = { time: 0, held: 0 }
 const INTEGERS = new Set(['uLoop'])
-const GLYPHS = ' .,:;-+=*!?/%7J3X&8DJ#@'
 
 export class Renderer {
   readonly canvas = document.createElement('canvas')
   private gl: WebGL2RenderingContext
   private programs: Record<string, Program> = {}
   private cameras = new Map<Picture, CameraTexture>()
-  private glyphs!: WebGLTexture
+  private blur!: { down: Target[]; up: Target[]; glow: Target[] }
   private live!: Target
   private backdrop!: Target
   private sinceLoop = 1
@@ -66,9 +66,6 @@ export class Renderer {
   private maskTex!: WebGLTexture
   private empty!: WebGLTexture
   private face = { x: 0.5, y: 0.6 }
-  private pile!: Pair
-  private stamped = 0
-  private wipe = true
   private travel = 0
   private source!: Pair
   private small!: Pair
@@ -79,6 +76,7 @@ export class Renderer {
   private graded!: Target
   private limit!: Pair
   private shown!: Pair
+  private haze!: Target
   private fresh = true
   private cut = 0
   private time = 0
@@ -102,10 +100,9 @@ export class Renderer {
   }
 
   /** Call when the camera or scene changes, to tear from the old picture. */
-  startCut(newScene = false) {
+  startCut() {
     if (this.ready) swap(this.source)
     this.cut = 1
-    if (newScene) this.wipe = true
   }
 
   /** Reads the camera's newest frame into the background. False if there is none. */
@@ -181,13 +178,13 @@ export class Renderer {
     if (!this.ready) return
     const { gl } = this
     this.time += dt
-    this.cut = Math.max(0, this.cut - dt / 0.3)
+    this.cut = Math.max(0, this.cut - dt / 0.36)
     this.blackout += ((v.blackout ? 1 : 0) - this.blackout) * (1 - Math.exp(-dt / 0.05))
     // The base look always moves a little; intensity decides how far it goes.
     const amount = v.intensity * 1.6
     const common = { r, v, amount }
 
-    this.travel += dt * (0.25 + 1.1 * r.bass + 1.8 * r.kick * amount)
+    this.travel += dt * (0.16 + 0.5 * r.bass + 5 * r.kick * amount)
     const loopInfo = { uTravel: this.travel }
     if (v.loop !== null && (this.sinceLoop += dt) >= 1 / 31) {
       this.sinceLoop = 0
@@ -200,25 +197,15 @@ export class Renderer {
       crowdTex = { ...FULL, tex: this.backdrop.tex, w: this.width, h: this.height }
     }
     const world = {
-      uHead: this.head, uFilled: this.filled, uAgo: r.ago, uPick: v.pick, uTravel: this.travel,
+      uHead: this.head, uFilled: this.filled, uAgo: r.ago, uTravel: this.travel,
       uHasCrowd: crowdTex && crowdTex.time >= 0 ? 1 : 0, uCrowdGain: crowd?.gain ?? 1,
       uCrowdFit: crowdTex ? this.fit(crowdTex, crowd?.flip ?? false) : [1, 1] as [number, number],
       uFace: (v.clip ? [0.5, 0.5] : [this.face.x, this.face.y]) as [number, number],
     }
     const views = { uLive: this.live.tex, uPast: this.history.tex, uCrowd: crowdTex?.tex ?? this.empty }
 
-    if (SCENES[v.scene].name === 'Stickers') {
-      const stamp = r.snareSeed !== this.stamped && r.snare > 0.3 && this.filled > 2
-      if (stamp || this.wipe) {
-        swap(this.pile)
-        this.pass('stickers', this.pile.now, common, { ...views, uPile: this.pile.before.tex },
-          { ...world, uStamp: stamp ? r.snareSeed : 0, uWipe: this.wipe ? 1 : 0 })
-        this.stamped = r.snareSeed
-        this.wipe = false
-      }
-    }
     this.pass(`scene${v.scene}`, this.source.now, common,
-      { ...views, uStickers: this.pile.now.tex, uOld: this.source.before.tex }, { ...world, uCut: this.cut })
+      { ...views, uOld: this.source.before.tex }, { ...world, uCut: this.cut })
     swap(this.small)
     this.pass('shrink', this.small.now, common, { uTex: this.source.now.tex })
     const moved = this.moved
@@ -228,30 +215,66 @@ export class Renderer {
       { uNow: this.small.now.tex, uBefore: this.small.before.tex, uLast: this.flow.before.tex },
       { uFresh: (moved || r.kick > 0.2) && !this.fresh && this.cut === 0 ? 1 : 0 })
 
-    const moshy = [0.92, 0.35, 0.2, 0.15][v.look]
     swap(this.mosh)
+    const wet = [0.55, 0.6, 0.7, v.variant === 2 ? 1 : 0.5][v.look]
     this.pass('mosh', this.mosh.now, common,
       { uSrc: this.source.now.tex, uPrev: this.mosh.before.tex, uFlow: this.flow.now.tex },
-      { uMosh: this.fresh ? 0 : moshy * Math.min(1, r.chaos * 1.15) })
+      { uMosh: this.fresh || this.cut > 0 ? 0 : wet * Math.min(1, 0.25 + r.chaos) })
 
-    this.pass(['digital', 'analog', 'data', 'mono'][v.look], this.look, common,
-      { uTex: this.mosh.now.tex, uGlyphs: this.glyphs }, { uGlyphCount: GLYPHS.length })
+    const [soft, mist] = this.frost(this.mosh.now, common)
+    this.pass(['glass', 'glow', 'chrome', 'film'][v.look], this.look, common, { uTex: this.mosh.now.tex, uSoft: soft.tex, uMist: mist.tex })
 
     swap(this.destroyed)
     this.pass('destroy', this.destroyed.now, common,
-      { uTex: this.look.tex, uPrev: this.destroyed.before.tex, uScene: this.source.now.tex },
-      { uTunnel: v.tunnel && !this.fresh ? (v.scene === 0 ? 0.9 : 0.4) : 0, uMono: v.look === 3 ? 1 : 0, uSharp: this.cut > 0 ? 0 : 1 - 0.55 * r.blast })
-    this.pass('grade', this.graded, common, { uTex: this.destroyed.now.tex }, { uDim: this.blackout })
+      { uTex: this.look.tex, uPrev: this.destroyed.before.tex, uScene: this.source.now.tex, uMist: mist.tex },
+      { uEcho: v.tunnel && !this.fresh ? 0.75 : 0, uTone: [0.3, 0.48, 0.42, v.variant === 2 ? 0.3 : 0.75][v.look], uSharp: this.cut > 0 ? 0 : 1 - 0.45 * r.blast })
+    this.pass('grade', this.graded, common, { uTex: this.destroyed.now.tex, uBloom: this.bloom(this.destroyed.now, common).tex }, { uDim: this.blackout })
 
     swap(this.limit)
     this.pass('limit', this.limit.now, common, { uTex: this.graded.tex, uShown: this.shown.now.tex, uState: this.limit.before.tex },
       { uDt: dt, uSafe: v.safe ? 1 : 0, uFresh: this.fresh ? 1 : 0 })
+    this.pass('haze', this.haze, common, { uTex: this.shown.now.tex })
+    for (let i = 0; i < 4; i++) {
+      swap(this.limit)
+      this.pass('settle', this.limit.now, common, { uTex: this.graded.tex, uHaze: this.haze.tex, uState: this.limit.before.tex }, { uSafe: v.safe ? 1 : 0 })
+    }
     swap(this.shown)
     this.pass('output', this.shown.now, common,
-      { uTex: this.graded.tex, uPrev: this.shown.before.tex, uState: this.limit.now.tex })
-    this.pass('copy', null, common, { uTex: this.shown.now.tex })
+      { uTex: this.graded.tex, uHaze: this.haze.tex, uState: this.limit.now.tex })
+    this.pass('copy', null, common, { uTex: this.shown.now.tex }, { uDim: this.blackout })
     this.fresh = false
     gl.flush()
+  }
+
+  /** Two strengths of blur, for frosted glass and for soft light. */
+  private frost(from: Target, c: Common): [Target, Target] {
+    const { down, up } = this.blur
+    this.shrinkStack(from, c, 0)
+    const spread = (a: Target, to: Target) => this.pass('up', to, c, { uTex: a.tex, uBase: a.tex }, { uWide: 1, uFrom: [a.w, a.h] })
+    spread(down[2], up[1])
+    spread(down[4], up[3])
+    spread(up[3], up[2])
+    return [up[1], up[2]]
+  }
+
+  /** Light spilling out of the brightest parts, both close by and far away. */
+  private bloom(from: Target, c: Common): Target {
+    const { down, glow } = this.blur
+    this.shrinkStack(from, c, 1)
+    let last = down[4]
+    for (const i of [3, 2, 1, 0]) {
+      this.pass('up', glow[i], c, { uTex: last.tex, uBase: down[i].tex }, { uWide: 0.62, uFrom: [last.w, last.h] })
+      last = glow[i]
+    }
+    return last
+  }
+
+  private shrinkStack(from: Target, c: Common, bright: number) {
+    let last = from
+    this.blur.down.forEach((to, i) => {
+      this.pass('down', to, c, { uTex: last.tex }, { uBright: i === 0 ? bright : 0, uFrom: [last.w, last.h] })
+      last = to
+    })
   }
 
   private fit(t: { w: number; h: number }, flip: boolean): [number, number] {
@@ -262,7 +285,7 @@ export class Renderer {
   }
 
   private pass(
-    name: string, to: Target | null, c: { r: Reaction; v: View; amount: number } | null,
+    name: string, to: Target | null, c: Common | null,
     textures: Record<string, WebGLTexture>, values: Record<string, number | [number, number]> = {},
   ) {
     const { gl } = this
@@ -292,12 +315,12 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
-  private setMusic(at: (n: string) => WebGLUniformLocation, { r, v, amount }: { r: Reaction; v: View; amount: number }) {
+  private setMusic(at: (n: string) => WebGLUniformLocation, { r, v, amount }: Common) {
     const { gl } = this
     gl.uniform1f(at('uAmount'), amount)
     gl.uniform1i(at('uVariant'), v.variant)
-    gl.uniform3fv(at('uAccent'), v.accent)
-    gl.uniform3fv(at('uSecond'), v.second)
+    gl.uniform3fv(at('uInk'), v.inks.flat())
+    gl.uniform1f(at('uPick'), v.pick)
     gl.uniform1i(at('uMove'), v.move)
     gl.uniform1i(at('uBeat'), v.beat)
     gl.uniform1i(at('uWreck'), v.wreck)
@@ -318,13 +341,12 @@ export class Renderer {
     this.programs = {}
     this.cameras.clear()
     const all = {
-      ingest: S.INGEST, loop: S.HEAD + LOOP_CODE, stickers: S.STICKERS, shrink: S.SHRINK, flow: S.FLOW, mosh: S.MOSH,
-      digital: S.DIGITAL, analog: S.ANALOG, data: S.DATA, mono: S.MONO,
-      destroy: S.DESTROY, grade: S.GRADE, limit: S.LIMIT, output: S.OUTPUT, copy: S.COPY,
+      ingest: S.INGEST, loop: S.HEAD + LOOP_CODE, shrink: S.SHRINK, flow: S.FLOW, mosh: S.MOSH,
+      down: S.DOWN, up: S.UP, glass: S.GLASS, glow: S.GLOW, chrome: S.CHROME, film: S.FILM,
+      destroy: S.DESTROY, grade: S.GRADE, limit: S.LIMIT, haze: S.HAZE, settle: S.SETTLE, output: S.OUTPUT, copy: S.COPY,
     }
     for (const [name, frag] of Object.entries(all)) this.programs[name] = this.compile(name, frag)
     SCENES.forEach((s, i) => { this.programs[`scene${i}`] = this.compile(s.name, S.sceneShader(s.code)) })
-    this.glyphs = this.drawGlyphs()
     this.makeTargets()
     this.ready = true
   }
@@ -355,27 +377,30 @@ export class Renderer {
     this.live = full()
     this.backdrop = full()
     this.source = pair(full)
-    this.pile = pair(full)
     this.maskTex = this.texture(gl.LINEAR)
     this.empty = this.texture(gl.LINEAR)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]))
     this.history = this.makeHistory(Math.round((Math.min(360, h) * w) / h / 2) * 2, Math.min(360, h))
     this.head = this.filled = 0
-    this.wipe = true
     this.small = pair(() => this.target(160, 90, gl.RGBA8, gl.LINEAR))
     this.flow = pair(() => this.target(160, 90, gl.RGBA16F, gl.LINEAR))
     this.mosh = pair(full)
-    this.look = full()
-    this.destroyed = pair(full)
+    // Room above white, so bright parts can glow instead of clipping.
+    const bright = () => this.target(w, h, gl.RGBA16F, gl.LINEAR)
+    this.look = bright()
+    this.destroyed = pair(bright)
+    const stack = () => [2, 4, 8, 16, 32].map((n) => this.target(Math.max(2, Math.round(w / n)), Math.max(2, Math.round(h / n)), gl.RGBA16F, gl.LINEAR))
+    this.blur = { down: stack(), up: stack(), glow: stack() }
     this.graded = full()
     this.limit = pair(() => this.target(8, 5, gl.RGBA16F, gl.LINEAR))
+    this.haze = this.target(8, 5, gl.RGBA16F, gl.LINEAR)
     this.shown = pair(() => this.target(w, h, gl.RGBA16F, gl.LINEAR))
     this.fresh = true
   }
 
   private freeTargets() {
     const both = (p: Pair) => [p.now, p.before]
-    for (const t of [this.live, this.backdrop, this.look, this.graded, ...[this.source, this.pile, this.small, this.flow, this.mosh, this.destroyed, this.limit, this.shown].flatMap(both)]) {
+    for (const t of [this.live, this.backdrop, this.look, this.graded, this.haze, ...this.blur.down, ...this.blur.up, ...this.blur.glow, ...[this.source, this.small, this.flow, this.mosh, this.destroyed, this.limit, this.shown].flatMap(both)]) {
       this.gl.deleteTexture(t.tex)
       this.gl.deleteFramebuffer(t.fbo)
     }
@@ -423,26 +448,6 @@ export class Renderer {
     return tex
   }
 
-  private drawGlyphs(): WebGLTexture {
-    const { gl } = this
-    const c = document.createElement('canvas')
-    const [cw, ch] = [36, 60]
-    c.width = cw * GLYPHS.length
-    c.height = ch
-    const g = c.getContext('2d')!
-    g.fillStyle = '#000'
-    g.fillRect(0, 0, c.width, ch)
-    g.fillStyle = '#fff'
-    g.font = `bold ${ch * 0.88}px ui-monospace, Menlo, Consolas, monospace`
-    g.textAlign = 'center'
-    g.textBaseline = 'middle'
-    ;[...GLYPHS].forEach((x, i) => g.fillText(x, (i + 0.5) * cw, ch * 0.52, cw * 0.96))
-    const tex = this.texture(gl.LINEAR)
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c)
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
-    return tex
-  }
 }
 
 function swap(p: Pair) {
